@@ -1,0 +1,37 @@
+{
+  "name": "aetheria-mmorpg",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MMORPG 3D autoritativo inspirado en MU Online Season 6, con identidad original",
+  "workspaces": [
+    "shared",
+    "game-data",
+    "database",
+    "api",
+    "game-server",
+    "game-client",
+    "admin-panel",
+    "tests"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:db": "docker compose up -d postgres redis",
+    "dev": "concurrently -k -n api,game,client -c blue,magenta,green \"npm run dev -w api\" \"npm run dev -w game-server\" \"npm run dev -w game-client\"",
+    "migrate": "npm run migrate -w database",
+    "seed": "npm run seed -w database",
+    "start": "concurrently -k -n api,game -c blue,magenta \"npm run start -w api\" \"npm run start -w game-server\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

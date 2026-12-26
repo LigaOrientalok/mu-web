@@ -1,0 +1,11 @@
+[
+  { "id": "pocion_vida", "name": "Poción de Vida", "kind": "consumable", "rarity": "comun", "healHp": 60, "price": 25 },
+  { "id": "pocion_mana", "name": "Poción de Maná", "kind": "consumable", "rarity": "comun", "healMp": 50, "price": 25 },
+  { "id": "espada_heno", "name": "Espada de Heno", "kind": "equipment", "slot": "weapon", "rarity": "comun", "damageBonus": [3, 5], "price": 80 },
+  { "id": "arco_ramas", "name": "Arco de Ramas", "kind": "equipment", "slot": "weapon", "rarity": "comun", "damageBonus": [2, 6], "bonus": { "agi": 2 }, "price": 80 },
+  { "id": "baston_luz", "name": "Bastón de Luz", "kind": "equipment", "slot": "weapon", "rarity": "comun", "damageBonus": [3, 5], "bonus": { "ene": 3 }, "price": 80 },
+  { "id": "coraza_bronce", "name": "Coraza de Bronce", "kind": "equipment", "slot": "armor", "rarity": "comun", "defense": 6, "bonus": { "vit": 2 }, "price": 120 },
+  { "id": "yelmo_vigia", "name": "Yelmo del Vigía", "kind": "equipment", "slot": "helm", "rarity": "raro", "defense": 4, "bonus": { "vit": 3, "agi": 2 }, "price": 350 },
+  { "id": "botas_sendero", "name": "Botas del Sendero", "kind": "equipment", "slot": "boots", "rarity": "raro", "defense": 3, "bonus": { "agi": 4 }, "price": 300 },
+  { "id": "hoja_aurora", "name": "Hoja de Aurora", "kind": "equipment", "slot": "weapon", "rarity": "epico", "damageBonus": [14, 22], "bonus": { "str": 8, "agi": 4 }, "price": 1800 }
+]

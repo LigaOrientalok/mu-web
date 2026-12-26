@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "maxLevel": 400,
+  "startingStatPoints": 5,
+  "statPointsPerLevel": 5,
+  "expCurve": { "model": "polynomial", "base": 80, "exponent": 1.65, "linear": 25, "maxLevel": 400 },
+  "combat": {
+    "defenseMitigationFactor": 0.55,
+    "minDamage": 1,
+    "critChancePerAgi": 0.0015,
+    "critMultiplier": 1.6,
+    "lootPickupRadius": 2.2,
+    "lootTtlMs": 60000
+  }
+}

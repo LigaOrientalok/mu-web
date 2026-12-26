@@ -1,0 +1,99 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aetheria}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aetheria_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-aetheria}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aetheria} -d ${POSTGRES_DB:-aetheria}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aetheria}:${POSTGRES_PASSWORD:-aetheria_dev}@postgres:5432/${POSTGRES_DB:-aetheria}
+      REDIS_URL: redis://redis:6379
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  game-server:
+    build:
+      context: .
+      dockerfile: docker/game-server.Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-aetheria}:${POSTGRES_PASSWORD:-aetheria_dev}@postgres:5432/${POSTGRES_DB:-aetheria}
+      REDIS_URL: redis://redis:6379
+      GAME_PORT: 2567
+      NODE_INSTANCE_ID: ${NODE_INSTANCE_ID:-node-1}
+    ports:
+      - "2567:2567"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  game-client:
+    build:
+      context: .
+      dockerfile: docker/game-client.Dockerfile
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+      VITE_GAME_URL: ${VITE_GAME_URL:-ws://localhost:2567}
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+      - game-server
+
+  admin-panel:
+    build:
+      context: .
+      dockerfile: docker/admin-panel.Dockerfile
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+    ports:
+      - "5174:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  redisdata:

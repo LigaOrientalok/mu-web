@@ -1,0 +1,90 @@
+[
+  {
+    "id": "caballero",
+    "name": "Caballero",
+    "description": "Guerrero de primera línea, alta vitalidad y defensa.",
+    "base": { "str": 28, "agi": 18, "vit": 26, "ene": 10 },
+    "baseHp": 140,
+    "baseMp": 40,
+    "hpPerVit": 6,
+    "mpPerEne": 3,
+    "baseDamage": [7, 12],
+    "damagePerStr": 0.45,
+    "defensePerAgi": 0.3,
+    "defensePerVit": 0.25,
+    "moveSpeed": 5.2,
+    "attackRange": 2.3,
+    "attackIntervalMs": 900,
+    "skills": [
+      { "id": "tajo", "name": "Tajo", "mpCost": 0, "cooldownMs": 0, "range": 2.3, "damageMultiplier": 1, "unlockLevel": 1 },
+      { "id": "arco_cortante", "name": "Arco Cortante", "mpCost": 14, "cooldownMs": 3500, "range": 2.8, "damageMultiplier": 1.7, "aoeRadius": 3.2, "unlockLevel": 1 },
+      { "id": "embestida", "name": "Embestida", "mpCost": 24, "cooldownMs": 7000, "range": 3.0, "damageMultiplier": 2.3, "unlockLevel": 10 }
+    ]
+  },
+  {
+    "id": "arcanista",
+    "name": "Arcanista",
+    "description": "Invocador de energía arcana a distancia.",
+    "base": { "str": 12, "agi": 18, "vit": 16, "ene": 32 },
+    "baseHp": 85,
+    "baseMp": 120,
+    "hpPerVit": 4,
+    "mpPerEne": 5,
+    "baseDamage": [6, 10],
+    "damagePerStr": 0.2,
+    "defensePerAgi": 0.25,
+    "defensePerVit": 0.2,
+    "moveSpeed": 5.0,
+    "attackRange": 11,
+    "attackIntervalMs": 1000,
+    "skills": [
+      { "id": "descarga", "name": "Descarga", "mpCost": 5, "cooldownMs": 200, "range": 11, "damageMultiplier": 1.15, "unlockLevel": 1 },
+      { "id": "nova_arcana", "name": "Nova Arcana", "mpCost": 26, "cooldownMs": 4200, "range": 10, "damageMultiplier": 1.9, "aoeRadius": 4.2, "unlockLevel": 1 },
+      { "id": "torrente", "name": "Torrente", "mpCost": 40, "cooldownMs": 8000, "range": 12, "damageMultiplier": 2.6, "aoeRadius": 5.0, "unlockLevel": 10 }
+    ]
+  },
+  {
+    "id": "exploradora",
+    "name": "Exploradora",
+    "description": "Arquera ágil de precisión y evasión.",
+    "base": { "str": 18, "agi": 30, "vit": 18, "ene": 18 },
+    "baseHp": 100,
+    "baseMp": 80,
+    "hpPerVit": 5,
+    "mpPerEne": 4,
+    "baseDamage": [6, 11],
+    "damagePerStr": 0.35,
+    "defensePerAgi": 0.4,
+    "defensePerVit": 0.2,
+    "moveSpeed": 5.8,
+    "attackRange": 13,
+    "attackIntervalMs": 720,
+    "skills": [
+      { "id": "flecha", "name": "Flecha", "mpCost": 3, "cooldownMs": 0, "range": 13, "damageMultiplier": 1, "unlockLevel": 1 },
+      { "id": "lluvia", "name": "Lluvia de Flechas", "mpCost": 20, "cooldownMs": 3600, "range": 12, "damageMultiplier": 1.6, "aoeRadius": 4.0, "unlockLevel": 1 },
+      { "id": "punto_ceco", "name": "Punto Ciego", "mpCost": 30, "cooldownMs": 6500, "range": 14, "damageMultiplier": 2.4, "unlockLevel": 10 }
+    ]
+  },
+  {
+    "id": "hibrido",
+    "name": "Caminante del Umbral",
+    "description": "Clase híbrida desbloqueable a partir del nivel 150.",
+    "base": { "str": 24, "agi": 26, "vit": 24, "ene": 24 },
+    "baseHp": 120,
+    "baseMp": 100,
+    "hpPerVit": 5.5,
+    "mpPerEne": 4.5,
+    "baseDamage": [8, 14],
+    "damagePerStr": 0.4,
+    "defensePerAgi": 0.35,
+    "defensePerVit": 0.25,
+    "moveSpeed": 5.6,
+    "attackRange": 8,
+    "attackIntervalMs": 780,
+    "skills": [
+      { "id": "corte_umbral", "name": "Corte del Umbral", "mpCost": 6, "cooldownMs": 0, "range": 8, "damageMultiplier": 1.2, "unlockLevel": 150 },
+      { "id": "eclipse", "name": "Eclipse", "mpCost": 32, "cooldownMs": 4000, "range": 9, "damageMultiplier": 2.1, "aoeRadius": 4.5, "unlockLevel": 150 }
+    ],
+    "hybridUnlockLevel": 150
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "aurelia",
+    "name": "Aurelia",
+    "type": "city",
+    "width": 70,
+    "depth": 70,
+    "spawn": { "x": 0, "z": 0 },
+    "safeRadius": 16,
+    "ambientColor": "#9ab4d8",
+    "groundColor": "#5c6b4e",
+    "portals": [
+      { "id": "portal_vega", "name": "Portal a Vega de Ceniza", "x": 0, "z": 24, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 }
+    ]
+  },
+  {
+    "id": "vega_ceniza",
+    "name": "Vega de Ceniza",
+    "type": "combat",
+    "width": 90,
+    "depth": 90,
+    "spawn": { "x": 0, "z": -22 },
+    "safeRadius": 5,
+    "ambientColor": "#b48a78",
+    "groundColor": "#6b5b4e",
+    "portals": [
+      { "id": "portal_aurelia", "name": "Portal a Aurelia", "x": 0, "z": -28, "radius": 2.4, "targetMap": "aurelia", "targetX": 0, "targetZ": 18 }
+    ]
+  }
+]

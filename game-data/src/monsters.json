@@ -1,0 +1,75 @@
+[
+  {
+    "id": "lobo_sombra",
+    "name": "Lobo de Sombra",
+    "mapId": "vega_ceniza",
+    "level": 2,
+    "hp": 55,
+    "damage": [4, 8],
+    "defense": 2,
+    "exp": 26,
+    "gold": [8, 22],
+    "moveSpeed": 4.2,
+    "aggroRadius": 9,
+    "attackRange": 1.8,
+    "attackIntervalMs": 1300,
+    "respawnMs": 7000,
+    "radius": 0.7,
+    "color": "#6c5b7b",
+    "spawn": [{ "x": -12, "z": -10 }, { "x": -6, "z": -16 }, { "x": 10, "z": -14 }, { "x": 16, "z": -6 }],
+    "drops": [
+      { "itemId": "pocion_vida", "chance": 0.25 },
+      { "itemId": "arco_ramas", "chance": 0.04 }
+    ]
+  },
+  {
+    "id": "golem_musgo",
+    "name": "Gólem de Musgo",
+    "mapId": "vega_ceniza",
+    "level": 5,
+    "hp": 150,
+    "damage": [8, 15],
+    "defense": 6,
+    "exp": 72,
+    "gold": [20, 48],
+    "moveSpeed": 2.5,
+    "aggroRadius": 8,
+    "attackRange": 2.1,
+    "attackIntervalMs": 1700,
+    "respawnMs": 11000,
+    "radius": 1.1,
+    "color": "#5e7d58",
+    "spawn": [{ "x": -22, "z": 6 }, { "x": -16, "z": 14 }, { "x": 20, "z": 10 }, { "x": 8, "z": 20 }],
+    "drops": [
+      { "itemId": "pocion_vida", "chance": 0.35 },
+      { "itemId": "pocion_mana", "chance": 0.2 },
+      { "itemId": "espada_heno", "chance": 0.07 },
+      { "itemId": "coraza_bronce", "chance": 0.05 },
+      { "itemId": "yelmo_vigia", "chance": 0.02 }
+    ]
+  },
+  {
+    "id": "centinela_runico",
+    "name": "Centinela Rúnico",
+    "mapId": "vega_ceniza",
+    "level": 9,
+    "hp": 320,
+    "damage": [14, 26],
+    "defense": 12,
+    "exp": 180,
+    "gold": [50, 110],
+    "moveSpeed": 2.9,
+    "aggroRadius": 10,
+    "attackRange": 2.4,
+    "attackIntervalMs": 1900,
+    "respawnMs": 16000,
+    "radius": 1.2,
+    "color": "#4f78a8",
+    "spawn": [{ "x": -26, "z": -18 }, { "x": 26, "z": -18 }, { "x": 0, "z": 26 }],
+    "drops": [
+      { "itemId": "pocion_mana", "chance": 0.4 },
+      { "itemId": "botas_sendero", "chance": 0.06 },
+      { "itemId": "hoja_aurora", "chance": 0.01 }
+    ]
+  }
+]
