@@ -1,0 +1,44 @@
+app = "aetheria-game"
+primary_region = "iad"
+
+[build]
+  dockerfile = "docker/game-server.Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  GAME_PORT = "2567"
+  NODE_INSTANCE_ID = "node-fly-1"
+  SKIP_MIGRATIONS = "true"
+
+[[services]]
+  internal_port = 2567
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+  [services.concurrency]
+    type = "connections"
+    hard_limit = 250
+    soft_limit = 200
+
+  [[services.http_checks]]
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 2
+  memory_mb = 1024

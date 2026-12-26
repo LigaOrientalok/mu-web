@@ -18,7 +18,7 @@ export interface StartGameServerOptions {
 
 export async function startGameServer(opts: StartGameServerOptions = {}) {
   const pool = opts.repos?.pool ?? createPool();
-  if (!opts.repos) await runMigrations(pool);
+  if (!opts.repos && process.env.SKIP_MIGRATIONS !== 'true') await runMigrations(pool);
   const repos = opts.repos ?? createRepositories(pool);
   const coordination = opts.coordination ?? new RedisCoordination();
   const secret = opts.secret ?? process.env.JWT_SECRET ?? 'dev-secret-change-me';

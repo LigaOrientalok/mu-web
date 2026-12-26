@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm install",
+  "buildCommand": "npm run build -w shared && npm run build -w game-data && npm run build -w game-client && npm run build -w admin-panel && mkdir -p game-client/dist/admin && cp -r admin-panel/dist/. game-client/dist/admin/",
+  "outputDirectory": "game-client/dist",
+  "env": {
+    "VITE_GAME_URL": "wss://aetheria-game.fly.dev"
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "https://aetheria-api.fly.dev/api/$1" },
+    { "source": "/admin/(.*)", "destination": "/admin/index.html" }
+  ]
+}
