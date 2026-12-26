@@ -77,6 +77,13 @@ function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 // ========== WORLD / MAP ==========
 const map = []; // 0 grass, 1 dirt, 2 water, 3 stone, 4 tree, 5 wall
 function generateMap() {
+  let seed = 0x51A7C0DE;
+  const seededRand = () => {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
   for (let y = 0; y < MAP_H; y++) {
     map[y] = [];
     for (let x = 0; x < MAP_W; x++) {
@@ -97,7 +104,7 @@ function generateMap() {
       if (x === 0 || y === 0 || x === MAP_W - 1 || y === MAP_H - 1) t = 5;
       // scattered trees (avoid safe zone)
       const safeD = Math.hypot(x - 30, y - 30);
-      if (t === 0 && safeD > 7 && Math.random() < 0.06) t = 4;
+      if (t === 0 && safeD > 7 && seededRand() < 0.06) t = 4;
       // safe town area clear
       if (safeD < 6) t = (safeD < 2.5) ? 3 : 1;
       map[y][x] = t;
@@ -352,6 +359,7 @@ function gainExp(amount) {
     spawnFloatText(p.x, p.y - 40, 'LEVEL UP!', '#ffe08a');
     spawnParticles(p.x, p.y, '#ffe08a', 24);
     addMsg(`¡Subiste a nivel ${p.level}! Tienes 5 puntos para asignar.`, 'level');
+    saveCurrentCharacter();
   }
 }
 
@@ -369,6 +377,7 @@ function damagePlayer(amount, sourceName) {
     p.destX = p.destY = null;
     addMsg(`Has sido derrotado por ${sourceName}.`, 'damage');
     document.getElementById('death-overlay').classList.remove('hidden');
+    saveCurrentCharacter();
   }
 }
 
@@ -1347,6 +1356,7 @@ function useInventoryItem(idx) {
   }
   if (item.count <= 0) p.inventory.splice(idx, 1);
   syncInventoryUI();
+  saveCurrentCharacter();
 }
 
 // ========== INPUT ==========
@@ -1480,6 +1490,7 @@ function allocateStat(stat) {
   p.mp = Math.min(p.maxMp, Math.floor(p.maxMp * mpPct) + (stat === 'ene' ? 4 : 0));
   syncCharacterUI();
   syncHud();
+  saveCurrentCharacter();
 }
 
 function togglePanel(id) {
@@ -1518,6 +1529,7 @@ function respawnPlayer() {
   }
   document.getElementById('death-overlay').classList.add('hidden');
   addMsg(`Revives en Lorencia. Perdiste ${lostZen} Zen.`, 'system');
+  saveCurrentCharacter();
 }
 
 // ========== MAIN LOOP & BOOT ==========
@@ -1678,13 +1690,320 @@ function gameLoop(ts) {
   requestAnimationFrame(gameLoop);
 }
 
-function startGame() {
-  const nameInput = document.getElementById('hero-name');
-  const name = (nameInput.value || 'Hero').trim().slice(0, 14) || 'Hero';
-  const cls = state.selectedClass || 'dk';
+// ========== ACCOUNTS & PERSISTENCE ==========
+const DB_KEY = 'muweb_accounts_v1';
+const SESSION_KEY = 'muweb_session_v1';
+const MAX_CHARS = 5;
 
+function loadDB() {
+  try { return JSON.parse(localStorage.getItem(DB_KEY) || '{}'); }
+  catch { return {}; }
+}
+function saveDB(db) {
+  localStorage.setItem(DB_KEY, JSON.stringify(db));
+}
+function getSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); }
+  catch { return null; }
+}
+function setSession(user) {
+  if (user) localStorage.setItem(SESSION_KEY, JSON.stringify({ user }));
+  else localStorage.removeItem(SESSION_KEY);
+}
+async function hashPass(pass) {
+  if (window.crypto && crypto.subtle) {
+    const data = new TextEncoder().encode('muweb::' + pass);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h = 2166136261;
+  for (let i = 0; i < pass.length; i++) { h ^= pass.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(16);
+}
+
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  state.screen = id === 'auth-screen' ? 'auth' : (id === 'char-screen' ? 'chars' : 'game');
+}
+
+function serializePlayer(p) {
+  return {
+    id: state.activeCharId || uid(),
+    name: p.name,
+    cls: p.cls,
+    level: p.level,
+    exp: p.exp,
+    expToNext: p.expToNext,
+    statPoints: p.statPoints,
+    str: p.str, agi: p.agi, vit: p.vit, ene: p.ene,
+    hp: Math.ceil(p.hp), mp: Math.ceil(p.mp),
+    zen: p.zen,
+    inventory: p.inventory.map(i => ({ ...i })),
+    x: Math.round(p.x), y: Math.round(p.y),
+  };
+}
+
+function applyCharData(p, d) {
+  p.level = d.level || 1;
+  p.exp = d.exp || 0;
+  p.expToNext = d.expToNext || 100;
+  p.statPoints = d.statPoints || 0;
+  p.str = d.str ?? p.def.str;
+  p.agi = d.agi ?? p.def.agi;
+  p.vit = d.vit ?? p.def.vit;
+  p.ene = d.ene ?? p.def.ene;
+  p.zen = d.zen || 0;
+  p.inventory = (d.inventory || []).map(i => ({ ...i, id: uid() }));
+  recalcStats(p);
+  p.hp = clamp(d.hp ?? p.maxHp, 1, p.maxHp);
+  p.mp = clamp(d.mp ?? p.maxMp, 0, p.maxMp);
+  p.x = d.x ?? (30 * TILE + TILE / 2);
+  p.y = d.y ?? (30 * TILE + TILE / 2);
+  if (!isWalkable(p.x, p.y)) {
+    p.x = 30 * TILE + TILE / 2;
+    p.y = 30 * TILE + TILE / 2;
+  }
+}
+
+function saveCurrentCharacter() {
+  if (state.screen !== 'game' || !state.player || !state.accountUser || !state.activeCharId) return;
+  const db = loadDB();
+  const acc = db[state.accountUser];
+  if (!acc) return;
+  const idx = acc.chars.findIndex(c => c.id === state.activeCharId);
+  if (idx === -1) return;
+  acc.chars[idx] = serializePlayer(state.player);
+  saveDB(db);
+}
+
+// ========== AUTH SCREEN ==========
+let authMode = 'login';
+
+function setAuthError(msg) {
+  const el = document.getElementById('auth-error');
+  el.textContent = msg || '';
+  el.classList.toggle('hidden', !msg);
+}
+
+function setAuthMode(mode) {
+  authMode = mode;
+  document.querySelectorAll('.auth-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === mode));
+  document.getElementById('register-extra').classList.toggle('hidden', mode !== 'register');
+  document.getElementById('auth-submit').textContent = mode === 'register' ? 'CREAR CUENTA' : 'ENTRAR';
+  document.getElementById('auth-pass2').required = mode === 'register';
+  setAuthError('');
+}
+
+function setupAuth() {
+  document.querySelectorAll('.auth-tab').forEach(t => {
+    t.addEventListener('click', () => setAuthMode(t.dataset.tab));
+  });
+  document.getElementById('auth-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    const user = document.getElementById('auth-user').value.trim();
+    const pass = document.getElementById('auth-pass').value;
+    const pass2 = document.getElementById('auth-pass2').value;
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(user)) {
+      setAuthError('Usuario: 3-20 caracteres (letras, números o _).');
+      return;
+    }
+    if (pass.length < 4) { setAuthError('La contraseña debe tener al menos 4 caracteres.'); return; }
+    const db = loadDB();
+    const hash = await hashPass(pass);
+
+    if (authMode === 'register') {
+      if (pass !== pass2) { setAuthError('Las contraseñas no coinciden.'); return; }
+      if (db[user]) { setAuthError('Ese usuario ya existe.'); return; }
+      db[user] = { pass: hash, chars: [] };
+      saveDB(db);
+    } else {
+      if (!db[user] || db[user].pass !== hash) { setAuthError('Usuario o contraseña incorrectos.'); return; }
+    }
+    state.accountUser = user;
+    setSession(user);
+    document.getElementById('auth-form').reset();
+    showCharScreen();
+  });
+}
+
+// ========== CHARACTER SELECTION ==========
+let selectedCharId = null;
+let createClass = 'dk';
+
+function showCharScreen(keepSelected = null) {
+  state.running = false;
+  document.getElementById('account-label').textContent = state.accountUser || 'Hero';
+  selectedCharId = keepSelected;
+  document.getElementById('enter-game-btn').disabled = true;
+  renderCharSlots();
+  showScreen('char-screen');
+}
+
+function renderCharSlots() {
+  const db = loadDB();
+  const acc = db[state.accountUser] || { chars: [] };
+  const chars = acc.chars || [];
+  const el = document.getElementById('char-slots');
+  let html = '';
+  for (let i = 0; i < MAX_CHARS; i++) {
+    const c = chars[i];
+    if (!c) {
+      html += `<div class="char-slot empty" data-empty="${i}">
+        <div class="slot-plus">+</div>
+        <div class="slot-add-label">CREAR PERSONAJE</div>
+      </div>`;
+      continue;
+    }
+    const def = CLASS_DEFS[c.cls] || CLASS_DEFS.dk;
+    const sel = c.id === selectedCharId ? ' selected' : '';
+    html += `<div class="char-slot${sel}" data-char-id="${c.id}">
+      <div>
+        <div class="slot-top">
+          <div class="slot-avatar" style="color:${def.color}">${def.icon}</div>
+          <div>
+            <div class="slot-name">${escapeHtml(c.name)}</div>
+            <div class="slot-class">${def.name}</div>
+            <div class="slot-level">Nivel ${c.level}</div>
+          </div>
+        </div>
+        <div class="slot-meta"><span>Zen: ${c.zen || 0}</span><span>EXP: ${Math.floor(clamp((c.exp || 0) / (c.expToNext || 100), 0, 1) * 100)}%</span></div>
+      </div>
+      <div class="slot-actions">
+        <button class="slot-btn" data-play="${c.id}">JUGAR</button>
+        <button class="slot-btn danger" data-delete="${c.id}">BORRAR</button>
+      </div>
+    </div>`;
+  }
+  el.innerHTML = html;
+
+  el.querySelectorAll('.char-slot.empty').forEach(slot => {
+    slot.addEventListener('click', openCreateChar);
+  });
+  el.querySelectorAll('.char-slot[data-char-id]').forEach(slot => {
+    slot.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      selectChar(slot.getAttribute('data-char-id'));
+    });
+  });
+  el.querySelectorAll('[data-play]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-play');
+      selectChar(id);
+      enterSelectedChar();
+    });
+  });
+  el.querySelectorAll('[data-delete]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-delete');
+      const db2 = loadDB();
+      const acc2 = db2[state.accountUser];
+      const ch = acc2.chars.find(c => c.id === id);
+      if (!ch) return;
+      if (!confirm(`¿Borrar a ${ch.name}? Esta acción no se puede deshacer.`)) return;
+      acc2.chars = acc2.chars.filter(c => c.id !== id);
+      saveDB(db2);
+      if (selectedCharId === id) { selectedCharId = null; document.getElementById('enter-game-btn').disabled = true; }
+      renderCharSlots();
+    });
+  });
+}
+
+function selectChar(id) {
+  selectedCharId = id;
+  document.getElementById('enter-game-btn').disabled = !id;
+  document.querySelectorAll('.char-slot[data-char-id]').forEach(s => {
+    s.classList.toggle('selected', s.getAttribute('data-char-id') === id);
+  });
+}
+
+function enterSelectedChar() {
+  if (!selectedCharId) return;
+  const db = loadDB();
+  const acc = db[state.accountUser];
+  const data = acc && acc.chars.find(c => c.id === selectedCharId);
+  if (!data) return;
+  state.activeCharId = data.id;
+  startGame(data);
+}
+
+function updateCreateStats() {
+  const def = CLASS_DEFS[createClass];
+  const hp = Math.floor(def.hp + def.vit * 6 + 8);
+  const mp = Math.floor(def.mp + def.ene * 4 + 3);
+  const dmg = `${def.dmgBase[0] + Math.floor(def.str / 4) + 1}-${def.dmgBase[1] + Math.floor(def.str / 3) + 1}`;
+  document.getElementById('create-stats').innerHTML = `
+    <div>HP: <b>${hp}</b></div><div>MP: <b>${mp}</b></div>
+    <div>Daño: <b>${dmg}</b></div><div>Defensa: <b>${def.defBase + Math.floor(def.agi / 5 + def.vit / 8)}</b></div>
+    <div>Habilidad: <b>${def.skill2.name}</b></div><div>Armas: <b>${def.name}</b></div>`;
+}
+
+function openCreateChar() {
+  const db = loadDB();
+  const acc = db[state.accountUser] || { chars: [] };
+  if ((acc.chars || []).length >= MAX_CHARS) {
+    alert('Ya tienes el máximo de 5 personajes.');
+    return;
+  }
+  document.getElementById('hero-name').value = '';
+  setCreateError('');
+  createClass = 'dk';
+  document.querySelectorAll('.create-panel .class-card').forEach(c => c.classList.toggle('selected', c.dataset.class === createClass));
+  updateCreateStats();
+  document.getElementById('create-char-overlay').classList.remove('hidden');
+}
+
+function setCreateError(msg) {
+  const el = document.getElementById('create-error');
+  el.textContent = msg || '';
+  el.classList.toggle('hidden', !msg);
+}
+
+function setupCreateChar() {
+  const cards = document.querySelectorAll('.create-panel .class-card');
+  cards.forEach(card => {
+    card.addEventListener('click', () => {
+      cards.forEach(c => c.classList.remove('selected'));
+      card.classList.add('selected');
+      createClass = card.dataset.class;
+      updateCreateStats();
+    });
+  });
+  document.getElementById('close-create-btn').addEventListener('click', () => {
+    document.getElementById('create-char-overlay').classList.add('hidden');
+  });
+  document.getElementById('create-char-submit').addEventListener('click', () => {
+    setCreateError('');
+    const name = document.getElementById('hero-name').value.trim();
+    if (!/^[A-Za-z0-9_]{3,14}$/.test(name)) {
+      setCreateError('Nombre: 3-14 caracteres (letras, números o _).');
+      return;
+    }
+    const db = loadDB();
+    const acc = db[state.accountUser];
+    if (!acc) return;
+    if ((acc.chars || []).length >= MAX_CHARS) { setCreateError('Máximo de 5 personajes alcanzado.'); return; }
+    if (acc.chars.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+      setCreateError('Ya tienes un personaje con ese nombre.');
+      return;
+    }
+    const p = createPlayer(createClass, name);
+    const data = serializePlayer(p);
+    data.id = uid();
+    acc.chars.push(data);
+    saveDB(db);
+    document.getElementById('create-char-overlay').classList.add('hidden');
+    renderCharSlots();
+    selectChar(data.id);
+  });
+}
+
+// ========== START / EXIT GAME ==========
+function startGame(charData) {
   generateMap();
-  state.player = createPlayer(cls, name);
+  state.player = createPlayer(charData.cls, charData.name);
+  applyCharData(state.player, charData);
   state.monsters = [];
   state.projectiles = [];
   state.particles = [];
@@ -1699,8 +2018,7 @@ function startGame() {
   resizeCanvas();
   updateCamera();
 
-  document.getElementById('menu-screen').classList.remove('active');
-  document.getElementById('game-screen').classList.add('active');
+  showScreen('game-screen');
   document.getElementById('death-overlay').classList.add('hidden');
   closeAllPanels();
 
@@ -1710,39 +2028,53 @@ function startGame() {
   addMsg('Bienvenido a Lorencia. ¡Defiende la ciudad!', 'system');
   addMsg('Consejo: haz click en un monstruo para atacar.', 'system');
 
-  state.screen = 'game';
   state.running = true;
   state.lastTime = performance.now();
   requestAnimationFrame(gameLoop);
 }
 
-function setupMenu() {
-  const cards = document.querySelectorAll('.class-card');
-  cards.forEach(card => {
-    card.addEventListener('click', () => {
-      cards.forEach(c => c.classList.remove('selected'));
-      card.classList.add('selected');
-      state.selectedClass = card.getAttribute('data-class');
-      const def = CLASS_DEFS[state.selectedClass];
-      const nameInput = document.getElementById('hero-name');
-      if (!nameInput.dataset.touched) nameInput.value = def.name.replace(' ', '');
-    });
-  });
-  const nameInput = document.getElementById('hero-name');
-  nameInput.addEventListener('input', () => { nameInput.dataset.touched = '1'; });
-
-  document.getElementById('start-btn').addEventListener('click', startGame);
+function returnToCharacters() {
+  saveCurrentCharacter();
+  state.running = false;
+  closeAllPanels();
+  document.getElementById('death-overlay').classList.add('hidden');
+  showCharScreen(state.activeCharId);
 }
 
 // ========== BOOT ==========
 window.addEventListener('load', () => {
-  setupMenu();
+  setupAuth();
+  setupCreateChar();
   setupInput();
+  document.getElementById('enter-game-btn').addEventListener('click', enterSelectedChar);
+  document.getElementById('logout-btn').addEventListener('click', () => {
+    saveCurrentCharacter();
+    state.accountUser = null;
+    state.activeCharId = null;
+    setSession(null);
+    setAuthMode('login');
+    showScreen('auth-screen');
+  });
+  document.getElementById('btn-exit').addEventListener('click', returnToCharacters);
+
   window.addEventListener('resize', () => {
     if (state.screen === 'game') {
       resizeCanvas();
       updateCamera();
     }
   });
+  window.addEventListener('beforeunload', saveCurrentCharacter);
+  setInterval(saveCurrentCharacter, 10000);
   document.getElementById('game-canvas').addEventListener('contextmenu', e => e.preventDefault());
+
+  const session = getSession();
+  const db = loadDB();
+  if (session && session.user && db[session.user]) {
+    state.accountUser = session.user;
+    showCharScreen();
+  } else {
+    setSession(null);
+    setAuthMode('login');
+    showScreen('auth-screen');
+  }
 });

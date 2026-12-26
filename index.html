@@ -11,36 +11,77 @@
 </head>
 <body>
   <div id="app">
-    <div id="menu-screen" class="screen active">
+    <div id="auth-screen" class="screen active">
       <div class="menu-bg"></div>
       <div class="menu-panel">
-        <p class="eyebrow">WEB MMORPG PROTOTYPE</p>
+        <p class="eyebrow">WEB MMORPG · LORENCIA</p>
         <h1 class="logo">MU <span>WEB</span></h1>
-        <p class="tagline">Elige tu héroe y defiende Lorencia.</p>
-        <div class="char-select">
-          <label class="field-label">Nombre del héroe</label>
-          <input id="hero-name" class="name-input" maxlength="14" value="DarkKnight" />
-          <label class="field-label">Clase</label>
-          <div class="class-cards">
-            <button class="class-card selected" data-class="dk">
-              <span class="class-icon">⚔</span>
-              <span class="class-name">Dark Knight</span>
-              <span class="class-desc">Guerrero cuerpo a cuerpo</span>
-            </button>
-            <button class="class-card" data-class="dw">
-              <span class="class-icon">✦</span>
-              <span class="class-name">Dark Wizard</span>
-              <span class="class-desc">Magia devastadora</span>
-            </button>
-            <button class="class-card" data-class="elf">
-              <span class="class-icon">➹</span>
-              <span class="class-name">Elf</span>
-              <span class="class-desc">Ágil y precisa</span>
-            </button>
+        <p class="tagline">Crea tu cuenta, forja tu leyenda.</p>
+        <div class="auth-tabs">
+          <button class="auth-tab active" id="tab-login" data-tab="login">INICIAR SESIÓN</button>
+          <button class="auth-tab" id="tab-register" data-tab="register">CREAR CUENTA</button>
+        </div>
+        <form id="auth-form" class="auth-form" autocomplete="off">
+          <label class="field-label">Usuario</label>
+          <input id="auth-user" class="name-input" maxlength="20" placeholder="Tu usuario" required />
+          <label class="field-label">Contraseña</label>
+          <input id="auth-pass" class="name-input" type="password" maxlength="40" placeholder="Contraseña" required />
+          <div id="register-extra" class="hidden">
+            <label class="field-label">Repetir contraseña</label>
+            <input id="auth-pass2" class="name-input" type="password" maxlength="40" placeholder="Repite la contraseña" />
+          </div>
+          <div id="auth-error" class="auth-error hidden"></div>
+          <button id="auth-submit" type="submit" class="primary-btn">ENTRAR</button>
+        </form>
+        <p class="hint">Tu cuenta y personajes se guardan en este navegador.</p>
+      </div>
+    </div>
+
+    <div id="char-screen" class="screen">
+      <div class="menu-bg"></div>
+      <div class="char-header">
+        <div>
+          <p class="eyebrow">SELECCIÓN DE PERSONAJE</p>
+          <h2 class="char-header-title">Bienvenido, <span id="account-label">Hero</span></h2>
+        </div>
+        <button id="logout-btn" class="ghost-btn">CERRAR SESIÓN</button>
+      </div>
+      <div class="char-slots" id="char-slots"></div>
+      <div class="char-actions">
+        <button id="enter-game-btn" class="primary-btn" disabled>ENTRAR A LORENCIA</button>
+      </div>
+      <div id="create-char-overlay" class="create-overlay hidden">
+        <div class="create-panel">
+          <div class="panel-header">
+            <span>Crear personaje</span>
+            <button class="panel-close" id="close-create-btn">×</button>
+          </div>
+          <div class="panel-body">
+            <label class="field-label">Nombre del héroe</label>
+            <input id="hero-name" class="name-input" maxlength="14" placeholder="Nombre (3-14 caracteres)" />
+            <label class="field-label">Clase</label>
+            <div class="class-cards">
+              <button class="class-card selected" data-class="dk">
+                <span class="class-icon">⚔</span>
+                <span class="class-name">Dark Knight</span>
+                <span class="class-desc">Guerrero cuerpo a cuerpo</span>
+              </button>
+              <button class="class-card" data-class="dw">
+                <span class="class-icon">✦</span>
+                <span class="class-name">Dark Wizard</span>
+                <span class="class-desc">Magia devastadora</span>
+              </button>
+              <button class="class-card" data-class="elf">
+                <span class="class-icon">➹</span>
+                <span class="class-name">Elf</span>
+                <span class="class-desc">Ágil y precisa</span>
+              </button>
+            </div>
+            <div class="create-stats" id="create-stats"></div>
+            <div id="create-error" class="auth-error hidden"></div>
+            <button id="create-char-submit" class="primary-btn">CREAR PERSONAJE</button>
           </div>
         </div>
-        <button id="start-btn" class="primary-btn">ENTRAR A LORENCIA</button>
-        <p class="hint">Click para moverte · Click en un enemigo para atacar · 1/2/3 habilidades · I inventario · C personaje</p>
       </div>
     </div>
 
@@ -105,6 +146,7 @@
             <button class="hud-btn" id="btn-char" title="Personaje (C)">C</button>
             <button class="hud-btn" id="btn-inv" title="Inventario (I)">I</button>
             <button class="hud-btn" id="btn-help" title="Ayuda">?</button>
+            <button class="hud-btn" id="btn-exit" title="Volver a personajes">⌂</button>
           </div>
         </div>
       </div>
@@ -158,6 +200,7 @@
           <p><b>Poción:</b> <kbd>3</kbd> o click en la poción del inventario.</p>
           <p><b>Paneles:</b> <kbd>C</kbd> personaje, <kbd>I</kbd> inventario.</p>
           <p><b>Objetivo:</b> Mata monstruos, sube de nivel y reparte puntos de stats.</p>
+          <p><b>Guardado:</b> Tu progreso se guarda automáticamente. Usa <kbd>⌂</kbd> para volver a la selección de personajes.</p>
         </div>
       </div>
 
