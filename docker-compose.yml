@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aetheria_dev}
       POSTGRES_DB: ${POSTGRES_DB:-aetheria}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./database/migrations:/docker-entrypoint-initdb.d:ro
@@ -21,7 +21,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redisdata:/data
@@ -42,7 +42,7 @@ services:
       REDIS_URL: redis://redis:6379
       PORT: 3001
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,7 +61,7 @@ services:
       GAME_PORT: 2567
       NODE_INSTANCE_ID: ${NODE_INSTANCE_ID:-node-1}
     ports:
-      - "2567:2567"
+      - "127.0.0.1:2567:2567"
     depends_on:
       postgres:
         condition: service_healthy
