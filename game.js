@@ -1690,6 +1690,78 @@ function gameLoop(ts) {
   requestAnimationFrame(gameLoop);
 }
 
+// ========== CHARACTER PREVIEW ==========
+let previewAnim = 0;
+
+function drawCharacterPortrait(canvas, cls, name = '', anim = 0, scale = 3) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  const def = CLASS_DEFS[cls] || CLASS_DEFS.dk;
+  ctx.clearRect(0, 0, w, h);
+
+  // aura glow
+  const glow = ctx.createRadialGradient(w / 2, h * 0.48, 4, w / 2, h * 0.48, w * 0.42);
+  glow.addColorStop(0, hexToRgba(def.color, 0.22));
+  glow.addColorStop(1, hexToRgba(def.color, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, h);
+
+  // floor pedestal
+  ctx.save();
+  ctx.fillStyle = 'rgba(215, 180, 106, 0.08)';
+  ctx.beginPath();
+  ctx.ellipse(w / 2, h * 0.74, w * 0.22, h * 0.045, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(215, 180, 106, 0.25)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  const fake = {
+    cls,
+    def,
+    name,
+    radius: 14,
+    dir: { x: 1, y: 0 },
+    anim,
+    destX: null,
+    dead: false,
+  };
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.translate(w / (2 * scale), h * 0.64 / scale);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, 19, 13, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  drawPlayer(ctx, fake);
+  ctx.restore();
+}
+
+function hexToRgba(hex, a) {
+  const num = parseInt(hex.slice(1), 16);
+  return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${a})`;
+}
+
+function startCreatePreview() {
+  const canvas = document.getElementById('create-preview');
+  if (!canvas) return;
+  let last = performance.now();
+  function frame(ts) {
+    const overlay = document.getElementById('create-char-overlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    previewAnim += Math.min(0.05, (ts - last) / 1000);
+    last = ts;
+    const name = document.getElementById('hero-name').value.trim();
+    drawCharacterPortrait(canvas, createClass, name, previewAnim, 3);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
 // ========== ACCOUNTS & PERSISTENCE ==========
 const DB_KEY = 'muweb_accounts_v1';
 const SESSION_KEY = 'muweb_session_v1';
@@ -1861,7 +1933,7 @@ function renderCharSlots() {
     html += `<div class="char-slot${sel}" data-char-id="${c.id}">
       <div>
         <div class="slot-top">
-          <div class="slot-avatar" style="color:${def.color}">${def.icon}</div>
+          <canvas class="slot-avatar" width="58" height="58" data-slot-preview="${c.id}"></canvas>
           <div>
             <div class="slot-name">${escapeHtml(c.name)}</div>
             <div class="slot-class">${def.name}</div>
@@ -1877,6 +1949,11 @@ function renderCharSlots() {
     </div>`;
   }
   el.innerHTML = html;
+
+  el.querySelectorAll('[data-slot-preview]').forEach(cv => {
+    const ch = chars.find(c => c.id === cv.getAttribute('data-slot-preview'));
+    if (ch) drawCharacterPortrait(cv, ch.cls, '', 0, 1.35);
+  });
 
   el.querySelectorAll('.char-slot.empty').forEach(slot => {
     slot.addEventListener('click', openCreateChar);
@@ -1951,7 +2028,9 @@ function openCreateChar() {
   createClass = 'dk';
   document.querySelectorAll('.create-panel .class-card').forEach(c => c.classList.toggle('selected', c.dataset.class === createClass));
   updateCreateStats();
+  document.getElementById('preview-caption').textContent = CLASS_DEFS[createClass].name;
   document.getElementById('create-char-overlay').classList.remove('hidden');
+  startCreatePreview();
 }
 
 function setCreateError(msg) {
@@ -1968,6 +2047,7 @@ function setupCreateChar() {
       card.classList.add('selected');
       createClass = card.dataset.class;
       updateCreateStats();
+      document.getElementById('preview-caption').textContent = CLASS_DEFS[createClass].name;
     });
   });
   document.getElementById('close-create-btn').addEventListener('click', () => {

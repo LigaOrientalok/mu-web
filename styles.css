@@ -731,6 +731,31 @@ kbd {
   border: 1px solid var(--panel-border);
   box-shadow: 0 20px 80px rgba(0,0,0,0.8), var(--glow);
 }
+.preview-box {
+  margin-bottom: 16px;
+  background: radial-gradient(circle at 50% 45%, rgba(70,52,38,0.55), rgba(10,8,7,0.95) 72%);
+  border: 1px solid rgba(215,180,106,0.25);
+  position: relative;
+  overflow: hidden;
+}
+.preview-box::before {
+  content: '';
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(215,180,106,0.06), transparent 45%, rgba(0,0,0,0.5));
+  pointer-events: none;
+}
+#create-preview { display: block; width: 100%; height: auto; }
+.preview-caption {
+  position: absolute; bottom: 8px; left: 0; right: 0;
+  text-align: center;
+  font-family: 'Cinzel', serif;
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: var(--gold);
+  text-transform: uppercase;
+  text-shadow: 0 1px 4px #000;
+  pointer-events: none;
+}
 .create-stats {
   margin-top: 14px;
   padding: 10px 12px;
