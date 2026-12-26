@@ -1425,7 +1425,7 @@ function setupInput() {
   document.querySelectorAll('.panel-close').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-close');
-      document.getElementById(id).classList.add('hidden');
+      if (id) document.getElementById(id).classList.add('hidden');
     });
   });
 
@@ -1582,6 +1582,71 @@ function renderWithDpr() {
   drawMinimap(ctx, w, h);
   drawTargetFrame(ctx, w, h);
   ctx.restore();
+}
+
+function drawTile(ctx, t, px, py, tx, ty) {
+  let base = '#3f5a35';
+  if (t === 1) base = '#6a5a42';
+  if (t === 2) base = '#2f5f7a';
+  if (t === 3) base = '#6a6762';
+  if (t === 4) base = '#35502d';
+  if (t === 5) base = '#3a3532';
+  ctx.fillStyle = base;
+  ctx.fillRect(px, py, TILE, TILE);
+
+  const v = ((tx * 73856093) ^ (ty * 19349663)) & 7;
+  if (t === 0 || t === 1) {
+    ctx.fillStyle = t === 0 ? 'rgba(30,60,20,0.18)' : 'rgba(40,25,15,0.15)';
+    ctx.fillRect(px + (v % 4) * 8, py + ((v >> 1) % 4) * 8, 8, 8);
+    if (t === 0 && v < 3) {
+      ctx.strokeStyle = 'rgba(90,140,60,0.5)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px + 10 + v * 6, py + 30);
+      ctx.lineTo(px + 8 + v * 6, py + 20);
+      ctx.moveTo(px + 14 + v * 6, py + 30);
+      ctx.lineTo(px + 14 + v * 6, py + 18);
+      ctx.stroke();
+    }
+  }
+  if (t === 2) {
+    ctx.fillStyle = 'rgba(120, 190, 230, 0.12)';
+    ctx.fillRect(px + 6, py + 10 + (v % 3) * 6, 18, 3);
+    ctx.fillRect(px + 20, py + 26 - (v % 2) * 6, 14, 3);
+    ctx.strokeStyle = 'rgba(180,220,255,0.12)';
+    ctx.strokeRect(px + 0.5, py + 0.5, TILE - 1, TILE - 1);
+  }
+  if (t === 3) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+    ctx.strokeRect(px + 2, py + 2, TILE - 4, TILE - 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.fillRect(px + 4, py + 4, TILE - 10, TILE - 10);
+  }
+  if (t === 4) {
+    ctx.fillStyle = '#2f4a28';
+    ctx.fillRect(px, py, TILE, TILE);
+    ctx.fillStyle = '#5a3e28';
+    ctx.fillRect(px + 20, py + 28, 8, 16);
+    ctx.fillStyle = '#2f6a35';
+    ctx.beginPath();
+    ctx.arc(px + 24, py + 20, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3a7a42';
+    ctx.beginPath();
+    ctx.arc(px + 20, py + 16, 10, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (t === 5) {
+    ctx.fillStyle = '#4a4440';
+    ctx.fillRect(px, py, TILE, TILE);
+    ctx.fillStyle = '#5a5550';
+    ctx.fillRect(px + 4, py + 4, TILE - 8, TILE - 18);
+    ctx.fillStyle = '#2e2a28';
+    ctx.fillRect(px + 2, py + TILE - 10, TILE - 4, 8);
+  }
+
+  ctx.strokeStyle = 'rgba(0,0,0,0.07)';
+  ctx.strokeRect(px, py, TILE, TILE);
 }
 
 function drawMapCtx(ctx, viewW, viewH) {
@@ -1843,7 +1908,7 @@ function saveCurrentCharacter() {
   const db = loadDB();
   const acc = db[state.accountUser];
   if (!acc) return;
-  const idx = acc.chars.findIndex(c => c.id === state.activeCharId);
+  const idx = acc.chars.findIndex(c => String(c.id) === String(state.activeCharId));
   if (idx === -1) return;
   acc.chars[idx] = serializePlayer(state.player);
   saveDB(db);
@@ -1908,8 +1973,8 @@ function showCharScreen(keepSelected = null) {
   state.running = false;
   document.getElementById('account-label').textContent = state.accountUser || 'Hero';
   selectedCharId = keepSelected;
-  document.getElementById('enter-game-btn').disabled = true;
   renderCharSlots();
+  document.getElementById('enter-game-btn').disabled = !selectedCharId;
   showScreen('char-screen');
 }
 
@@ -1929,7 +1994,7 @@ function renderCharSlots() {
       continue;
     }
     const def = CLASS_DEFS[c.cls] || CLASS_DEFS.dk;
-    const sel = c.id === selectedCharId ? ' selected' : '';
+    const sel = String(c.id) === String(selectedCharId) ? ' selected' : '';
     html += `<div class="char-slot${sel}" data-char-id="${c.id}">
       <div>
         <div class="slot-top">
@@ -1951,7 +2016,7 @@ function renderCharSlots() {
   el.innerHTML = html;
 
   el.querySelectorAll('[data-slot-preview]').forEach(cv => {
-    const ch = chars.find(c => c.id === cv.getAttribute('data-slot-preview'));
+    const ch = chars.find(c => String(c.id) === String(cv.getAttribute('data-slot-preview')));
     if (ch) drawCharacterPortrait(cv, ch.cls, '', 0, 1.35);
   });
 
@@ -1976,12 +2041,12 @@ function renderCharSlots() {
       const id = btn.getAttribute('data-delete');
       const db2 = loadDB();
       const acc2 = db2[state.accountUser];
-      const ch = acc2.chars.find(c => c.id === id);
+      const ch = acc2.chars.find(c => String(c.id) === String(id));
       if (!ch) return;
       if (!confirm(`¿Borrar a ${ch.name}? Esta acción no se puede deshacer.`)) return;
       acc2.chars = acc2.chars.filter(c => c.id !== id);
       saveDB(db2);
-      if (selectedCharId === id) { selectedCharId = null; document.getElementById('enter-game-btn').disabled = true; }
+      if (String(selectedCharId) === String(id)) { selectedCharId = null; document.getElementById('enter-game-btn').disabled = true; }
       renderCharSlots();
     });
   });
@@ -1991,7 +2056,7 @@ function selectChar(id) {
   selectedCharId = id;
   document.getElementById('enter-game-btn').disabled = !id;
   document.querySelectorAll('.char-slot[data-char-id]').forEach(s => {
-    s.classList.toggle('selected', s.getAttribute('data-char-id') === id);
+    s.classList.toggle('selected', String(s.getAttribute('data-char-id')) === String(id));
   });
 }
 
@@ -1999,7 +2064,7 @@ function enterSelectedChar() {
   if (!selectedCharId) return;
   const db = loadDB();
   const acc = db[state.accountUser];
-  const data = acc && acc.chars.find(c => c.id === selectedCharId);
+  const data = acc && acc.chars.find(c => String(c.id) === String(selectedCharId));
   if (!data) return;
   state.activeCharId = data.id;
   startGame(data);
