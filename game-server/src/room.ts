@@ -142,11 +142,11 @@ export class WorldRoom extends Room<WorldState> {
       this.useItem(rt, parsed.data.itemId);
     });
 
-    this.onMessage(MSG.ENTER_PORTAL, (client, raw) => {
+    this.onMessage(MSG.ENTER_PORTAL, async (client, raw) => {
       const rt = this.players.get(client.sessionId);
       const parsed = enterPortalSchema.safeParse(raw);
       if (!rt || !parsed.success || rt.state.dead) return;
-      this.enterPortal(rt, parsed.data.portalId);
+      await this.enterPortal(rt, parsed.data.portalId);
     });
 
     this.onMessage(MSG.ALLOCATE_STAT, (client, raw) => {
@@ -509,7 +509,7 @@ export class WorldRoom extends Room<WorldState> {
     this.saveRuntime(rt);
   }
 
-  private enterPortal(rt: PlayerRuntime, portalId: string) {
+  private async enterPortal(rt: PlayerRuntime, portalId: string) {
     const portal = this.map.portals.find(p => p.id === portalId);
     if (!portal) return;
     if (distance2D(rt.state.x, rt.state.z, portal.x, portal.z) > portal.radius + 1) {
@@ -517,9 +517,9 @@ export class WorldRoom extends Room<WorldState> {
       return;
     }
     rt.char.mapId = portal.targetMap;
-    rt.char.x = portal.targetX;
-    rt.char.z = portal.targetZ;
-    this.saveRuntime(rt);
+    rt.state.x = portal.targetX;
+    rt.state.z = portal.targetZ;
+    await this.saveRuntime(rt);
     rt.client.send(EV.MAP_CHANGED, { mapId: portal.targetMap, x: portal.targetX, z: portal.targetZ });
   }
 

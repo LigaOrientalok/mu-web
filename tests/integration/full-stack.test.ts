@@ -60,7 +60,12 @@ beforeAll(async () => {
   });
   if (!existsSync(path.join(PG_DIR, 'PG_VERSION'))) await pg.initialise();
   await pg.start();
-  await pg.createDatabase('aetheria_test');
+  try {
+    await pg.createDatabase('aetheria_test');
+  } catch {
+    await pg.dropDatabase('aetheria_test');
+    await pg.createDatabase('aetheria_test');
+  }
   pool = createPool(`postgres://postgres:password@localhost:${PG_PORT}/aetheria_test`);
   await runMigrations(pool);
   repos = createRepositories(pool);
@@ -152,16 +157,26 @@ describe('integración real: PostgreSQL + API + Colyseus', () => {
       const t = setTimeout(() => reject(new Error('sin ganancia de combate')), 20000);
       roomA.onMessage(EV.GAIN, (d: any) => { if (d.exp > 0) { clearTimeout(t); resolve(d); } });
     });
-    const monsterId = Array.from((roomA.state as any).monsters.keys()).find((id: string) => id.startsWith('lobo_sombra')) as string;
+    const me = (roomA.state as any).players.get(charA.id);
+    const monsterIds = Array.from((roomA.state as any).monsters.keys()) as string[];
+    const lobos = monsterIds.filter(id => id.startsWith('lobo_sombra'));
+    const monsterId = lobos.sort((a, b) => {
+      const ma = (roomA.state as any).monsters.get(a);
+      const mb = (roomA.state as any).monsters.get(b);
+      return Math.hypot(ma.x - me.x, ma.z - me.z) - Math.hypot(mb.x - me.x, mb.z - me.z);
+    })[0];
     expect(monsterId).toBeTruthy();
+    const target = (roomA.state as any).monsters.get(monsterId);
+    roomA.send(MSG.MOVE, { x: target.x, z: target.z });
     roomA.send(MSG.ATTACK, { targetId: monsterId });
     const interval = setInterval(() => roomA.send(MSG.ATTACK, { targetId: monsterId }), 600);
-    const gain = await gainPromise;
-    clearInterval(interval);
+    let gain;
+    try { gain = await gainPromise; }
+    finally { clearInterval(interval); }
     expect(gain.exp).toBeGreaterThan(0);
     expect(gain.gold).toBeGreaterThan(0);
-    expect((roomA.state as any).players.get(charA.id).exp).toBeGreaterThan(beforeExp);
-    expect((roomA.state as any).players.get(charA.id).gold).toBeGreaterThan(beforeGold);
+    await waitFor(() => (roomA.state as any).players.get(charA.id).exp > beforeExp, 'exp en estado');
+    await waitFor(() => (roomA.state as any).players.get(charA.id).gold > beforeGold, 'oro en estado');
 
     const saved = await repos.characters.getById(charA.id);
     expect(saved!.exp).toBeGreaterThan(beforeExp);
