@@ -1,6 +1,6 @@
 import {
-  Color3, Color4, DirectionalLight, Engine, HemisphericLight, MeshBuilder, Scene,
-  ShadowGenerator, TransformNode, Vector3,
+  Color3, Color4, DirectionalLight, Engine, HemisphericLight, ImageProcessingConfiguration,
+  MeshBuilder, Scene, ShadowGenerator, TransformNode, Vector3,
 } from '@babylonjs/core';
 import type { MapDef } from '@aetheria/shared';
 import { createWorldMaterials, type WorldMaterials } from './materials.js';
@@ -18,8 +18,12 @@ export class LorenciaWorld {
   constructor(private scene: Scene, private engine: Engine, map: MapDef) {
     this.scene.clearColor = Color4.FromHexString(map.ambientColor + 'ff');
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = 0.004;
+    this.scene.fogDensity = 0.003;
     this.scene.fogColor = Color3.FromHexString(map.ambientColor);
+    this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
+    this.scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    this.scene.imageProcessingConfiguration.contrast = 1.12;
+    this.scene.imageProcessingConfiguration.exposure = 1.08;
     this.materials = createWorldMaterials(scene);
     this.root = new TransformNode('lorenciaWorld', scene);
 
@@ -38,17 +42,19 @@ export class LorenciaWorld {
     this.sun.autoCalcShadowZBounds = true;
     this.shadow = new ShadowGenerator(highQuality ? 2048 : 1024, this.sun);
     this.shadow.useBlurExponentialShadowMap = true;
-    this.shadow.blurKernel = highQuality ? 16 : 8;
-    this.shadow.darkness = 0.32;
+    this.shadow.blurKernel = highQuality ? 12 : 6;
+    this.shadow.darkness = 0.28;
 
     const ground = MeshBuilder.CreateGround('ground', { width: map.width, height: map.depth }, scene);
     ground.material = this.materials.grass;
+    ground.receiveShadows = true;
     ground.isPickable = true;
 
     const plaza = MeshBuilder.CreateDisc('plaza', { radius: 10.5, tessellation: 36 }, scene);
     plaza.rotation.x = Math.PI / 2;
     plaza.position.y = 0.025;
     plaza.material = this.materials.cobble;
+    plaza.receiveShadows = true;
     plaza.isPickable = true;
 
     const roadNS = MeshBuilder.CreateGround('roadNS', { width: 6.4, height: map.depth - 2 }, scene);

@@ -117,13 +117,58 @@ export function createWorldMaterials(scene: Scene): WorldMaterials {
   roofTex.vScale = 2;
   roof.specularColor = new Color3(0.08, 0.05, 0.05);
 
+  const stoneTex = makeTexture(scene, 'stoneTex', (ctx, s) => {
+    ctx.fillStyle = '#7d776d';
+    ctx.fillRect(0, 0, s, s);
+    const row = 48;
+    for (let y = 0; y < s; y += row) {
+      const off = ((y / row) % 2) * 36;
+      for (let x = -72; x < s; x += 72) {
+        const n = seeded(x * 17 + y * 23);
+        const c = 148 + Math.floor(n * 34);
+        ctx.fillStyle = `rgb(${c},${c - 3},${c - 9})`;
+        ctx.fillRect(x + off + 2, y + 2, 68, row - 4);
+        ctx.strokeStyle = 'rgba(32,30,28,0.35)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + off + 1, y + 1, 70, row - 2);
+        ctx.fillStyle = 'rgba(255,250,235,0.08)';
+        ctx.fillRect(x + off + 4, y + 4, 62, 3);
+      }
+    }
+  }, 256);
   const stone = new StandardMaterial('stoneMat', scene);
-  stone.diffuseColor = Color3.FromHexString('#a39a8d');
-  stone.specularColor = new Color3(0.1, 0.1, 0.1);
+  stone.diffuseTexture = stoneTex;
+  stoneTex.uScale = 2;
+  stoneTex.vScale = 2;
+  stone.specularColor = new Color3(0.12, 0.12, 0.12);
+
   const darkStone = new StandardMaterial('darkStoneMat', scene);
-  darkStone.diffuseColor = Color3.FromHexString('#6f6a63');
+  darkStone.diffuseTexture = stoneTex.clone() as DynamicTexture;
+  darkStone.diffuseColor = new Color3(0.62, 0.6, 0.58);
+  darkStone.specularColor = new Color3(0.08, 0.08, 0.08);
+
+  const woodTex = makeTexture(scene, 'woodTex', (ctx, s) => {
+    ctx.fillStyle = '#5c3e27';
+    ctx.fillRect(0, 0, s, s);
+    const plank = 32;
+    for (let y = 0; y < s; y += plank) {
+      const n = seeded(y * 31);
+      ctx.fillStyle = `rgb(${92 + Math.floor(n * 26)},${62 + Math.floor(n * 18)},${38 + Math.floor(n * 12)})`;
+      ctx.fillRect(0, y + 1, s, plank - 2);
+      ctx.strokeStyle = 'rgba(28,16,8,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
+      for (let g = 0; g < 8; g++) {
+        const gx = seeded(y * 7 + g * 13) * s;
+        ctx.strokeStyle = 'rgba(35,20,10,0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(gx, y + 3); ctx.lineTo(gx + 18, y + plank - 3); ctx.stroke();
+      }
+    }
+  }, 256);
   const wood = new StandardMaterial('woodMat', scene);
-  wood.diffuseColor = Color3.FromHexString('#6b4a30');
+  wood.diffuseTexture = woodTex;
+  wood.specularColor = new Color3(0.06, 0.05, 0.04);
   const iron = new StandardMaterial('ironMat', scene);
   iron.diffuseColor = Color3.FromHexString('#3a3d42');
   iron.specularColor = new Color3(0.45, 0.45, 0.5);
@@ -132,12 +177,31 @@ export function createWorldMaterials(scene: Scene): WorldMaterials {
   water.emissiveColor = Color3.FromHexString('#0b2c4a');
   water.specularColor = new Color3(0.8, 0.9, 1);
   water.alpha = 0.88;
+  const leafTex = makeTexture(scene, 'leafTex', (ctx, s) => {
+    ctx.fillStyle = '#3f6b35';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 900; i++) {
+      const x = seeded(i * 7) * s, y = seeded(i * 7 + 1) * s;
+      ctx.fillStyle = seeded(i * 7 + 2) > 0.5 ? 'rgba(110,155,75,0.35)' : 'rgba(28,58,26,0.35)';
+      ctx.beginPath(); ctx.ellipse(x, y, 3 + (i % 4), 2 + (i % 3), i * 0.7, 0, Math.PI * 2); ctx.fill();
+    }
+  }, 256);
   const foliage = new StandardMaterial('foliageMat', scene);
-  foliage.diffuseColor = Color3.FromHexString('#3f6b35');
+  foliage.diffuseTexture = leafTex;
   const foliageDark = new StandardMaterial('foliageDarkMat', scene);
-  foliageDark.diffuseColor = Color3.FromHexString('#2b4d29');
+  foliageDark.diffuseTexture = leafTex.clone() as DynamicTexture;
+  foliageDark.diffuseColor = new Color3(0.68, 0.75, 0.68);
+  const barkTex = makeTexture(scene, 'barkTex', (ctx, s) => {
+    ctx.fillStyle = '#543924';
+    ctx.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 12) {
+      ctx.strokeStyle = seeded(x) > 0.5 ? 'rgba(30,18,10,0.55)' : 'rgba(125,92,60,0.35)';
+      ctx.lineWidth = 2 + (x % 3);
+      ctx.beginPath(); ctx.moveTo(x + 4, 0); ctx.lineTo(x + (seeded(x + 1) - 0.5) * 8, s); ctx.stroke();
+    }
+  }, 256);
   const bark = new StandardMaterial('barkMat', scene);
-  bark.diffuseColor = Color3.FromHexString('#5b3e29');
+  bark.diffuseTexture = barkTex;
   const glow = new StandardMaterial('glowMat', scene);
   glow.diffuseColor = Color3.FromHexString('#ffcf78');
   glow.emissiveColor = Color3.FromHexString('#ff9e3d');

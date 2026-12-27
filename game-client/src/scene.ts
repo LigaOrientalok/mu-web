@@ -69,12 +69,17 @@ export class GameScene {
   private onTarget: (id: string) => void;
   private onInteract: (portalId: string) => void;
   private onNpcInteract: (npcId: string) => void;
+  private onFatalError?: (message: string) => void;
+  private frames = 0;
+  private fps = 0;
+  private fpsTimer = 0;
 
   constructor(canvas: HTMLCanvasElement, map: MapDef, callbacks: {
     onMove: (x: number, z: number, run: boolean) => void;
     onTarget: (id: string) => void;
     onInteract: (portalId: string) => void;
     onNpcInteract: (npcId: string) => void;
+    onFatalError?: (message: string) => void;
   }) {
     this.canvas = canvas;
     this.map = map;
@@ -82,6 +87,12 @@ export class GameScene {
     this.onTarget = callbacks.onTarget;
     this.onInteract = callbacks.onInteract;
     this.onNpcInteract = callbacks.onNpcInteract;
+    this.onFatalError = callbacks.onFatalError;
+    console.info('[Aetheria Render] Inicializando Babylon.js', {
+      canvas: `${canvas.clientWidth}x${canvas.clientHeight}`,
+      map: map.id,
+      engineVersion: Engine.Version,
+    });
 
     this.engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true }, true);
     this.scene = new Scene(this.engine);
@@ -118,10 +129,45 @@ export class GameScene {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('resize', this.resize);
+    this.engine.onContextLostObservable.add(() => this.onFatalError?.('Contexto WebGL perdido. Recarga la página.'));
     this.resize();
     this.engine.runRenderLoop(() => {
-      if (!this.disposed) this.scene.render();
+      if (this.disposed) return;
+      this.scene.render();
+      this.frames++;
+      if (this.frames === 3 || this.frames % 30 === 0) this.publishDiagnostics();
     });
+    this.publishDiagnostics();
+  }
+
+  private publishDiagnostics() {
+    const cam = this.rig.camera;
+    const diag = {
+      engineVersion: Engine.Version,
+      canvas: `${this.canvas.width}x${this.canvas.height} (CSS ${this.canvas.clientWidth}x${this.canvas.clientHeight})`,
+      meshes: this.scene.meshes.length,
+      activeMeshes: this.scene.getActiveMeshes().length,
+      lights: this.scene.lights.map(l => l.name),
+      activeCamera: this.scene.activeCamera?.name,
+      cameraPosition: cam.position.asArray().map(n => Math.round(n * 10) / 10),
+      cameraTarget: cam.target.asArray().map(n => Math.round(n * 10) / 10),
+      ortho: [cam.orthoLeft, cam.orthoRight, cam.orthoTop, cam.orthoBottom],
+      visuals: this.visuals.size,
+      playerPosition: (() => {
+        const me = this.visuals.get('p:' + this.myId);
+        return me ? [Math.round(me.root.position.x * 10) / 10, Math.round(me.root.position.z * 10) / 10] : null;
+      })(),
+      frames: this.frames,
+      fps: this.fps,
+      contextLost: this.engine.isDisposed || this.engine.getRenderingCanvas()?.getContext('webgl2')?.isContextLost() || false,
+    };
+    (window as any).__AETHERIA_DIAG__ = diag;
+    if (this.frames === 3) console.info('[Aetheria Render] Diagnóstico inicial', diag);
+    else if (this.frames % 180 === 0) console.info('[Aetheria Render] Diagnóstico', diag);
+  }
+
+  snapTo(x: number, z: number) {
+    this.rig.snapTo(new Vector3(x, 0, z));
   }
 
   private ensureNpc(id: string, name: string, type: string, x: number, z: number, rotation: number): VisualEntry {
@@ -277,6 +323,8 @@ export class GameScene {
   update(dt: number) {
     const step = Math.min(0.1, Math.max(0, dt));
     this.elapsed += step;
+    this.fpsTimer += step;
+    if (this.fpsTimer >= 1) { this.fps = Math.round(this.frames / this.fpsTimer); this.fpsTimer = 0; }
     let mx = 0, mz = 0;
     const alpha = this.rig.camera.alpha;
     const fwdX = -Math.cos(alpha), fwdZ = -Math.sin(alpha);

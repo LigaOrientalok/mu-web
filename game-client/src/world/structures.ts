@@ -31,21 +31,28 @@ function gableRoof(root: TransformNode, scene: Scene, mats: WorldMaterials, w: n
 
 function buildHouse(root: TransformNode, scene: Scene, mats: WorldMaterials, def: StructureDef, casters: Mesh[]) {
   const { width: w, depth: d, height: h } = def;
-  const body = box(def.id + 'Body', scene, w, h, d, 0, h / 2, 0, mats.plaster, root);
+  box(def.id + 'Foundation', scene, w + 0.24, 0.55, d + 0.24, 0, 0.28, 0, mats.darkStone, root);
+  const body = box(def.id + 'Body', scene, w, h, d, 0, h / 2 + 0.3, 0, mats.plaster, root);
   casters.push(body);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      box(def.id + 'Beam', scene, 0.3, h, 0.3, sx * (w / 2 - 0.1), h / 2, sz * (d / 2 - 0.1), mats.timber, root);
+      box(def.id + 'Beam', scene, 0.3, h, 0.3, sx * (w / 2 - 0.1), h / 2 + 0.3, sz * (d / 2 - 0.1), mats.timber, root);
     }
   }
-  box(def.id + 'Belt', scene, w + 0.12, 0.24, d + 0.12, 0, h * 0.55, 0, mats.timber, root);
-  gableRoof(root, scene, mats, w, d, h, def.roofColor);
-  box(def.id + 'Door', scene, 1.1, 2.1, 0.16, 0, 1.05, d / 2 + 0.06, mats.wood, root);
+  box(def.id + 'Belt', scene, w + 0.12, 0.24, d + 0.12, 0, h * 0.55 + 0.3, 0, mats.timber, root);
   for (const sx of [-1, 1]) {
-    box(def.id + 'Window', scene, 0.9, 0.9, 0.14, sx * (w / 2 - 1.4), h * 0.62, d / 2 + 0.06, mats.glow, root);
-    box(def.id + 'Frame', scene, 1.05, 1.05, 0.08, sx * (w / 2 - 1.4), h * 0.62, d / 2 + 0.04, mats.timber, root);
+    const brace = box(def.id + 'Brace' + sx, scene, 0.18, 2.2, 0.18, sx * (w / 2 - 0.9), h * 0.32, d / 2 + 0.1, mats.timber, root);
+    brace.rotation.z = sx * 0.65;
   }
-  const chimney = box(def.id + 'Chimney', scene, 0.8, 1.8, 0.8, w / 2 - 1.2, h + 1.6, -d / 4, mats.stone, root);
+  gableRoof(root, scene, mats, w, d, h + 0.3, def.roofColor);
+  box(def.id + 'Door', scene, 1.1, 2.1, 0.16, 0, 1.35, d / 2 + 0.06, mats.wood, root);
+  box(def.id + 'DoorArch', scene, 1.4, 0.24, 0.24, 0, 2.48, d / 2 + 0.08, mats.stone, root);
+  for (const sx of [-1, 1]) {
+    box(def.id + 'Window', scene, 0.9, 0.9, 0.14, sx * (w / 2 - 1.4), h * 0.62 + 0.3, d / 2 + 0.06, mats.glow, root);
+    box(def.id + 'Frame', scene, 1.05, 1.05, 0.08, sx * (w / 2 - 1.4), h * 0.62 + 0.3, d / 2 + 0.04, mats.timber, root);
+    box(def.id + 'Shutter' + sx, scene, 0.34, 0.95, 0.1, sx * (w / 2 - 1.4) + sx * 0.72, h * 0.62 + 0.3, d / 2 + 0.12, mats.wood, root);
+  }
+  const chimney = box(def.id + 'Chimney', scene, 0.8, 1.8, 0.8, w / 2 - 1.2, h + 1.9, -d / 4, mats.stone, root);
   casters.push(chimney);
 }
 
@@ -57,6 +64,8 @@ function buildSmithy(root: TransformNode, scene: Scene, mats: WorldMaterials, de
   box('forgeAnvilBase', scene, 0.7, 0.6, 0.5, 1.4, 0.3, def.depth / 2 + 1.1, mats.wood, root);
   box('forgeAnvil', scene, 1.0, 0.35, 0.45, 1.4, 0.78, def.depth / 2 + 1.1, mats.iron, root);
   box('forgeChimney', scene, 1.1, 2.4, 1.1, -2, 3.6, def.depth / 2 + 0.9, mats.stone, root);
+  box('forgeSignArm', scene, 0.12, 0.12, 1.4, 2.4, 3.2, def.depth / 2 + 0.2, mats.iron, root);
+  box('forgeSign', scene, 1.2, 0.8, 0.12, 2.4, 2.7, def.depth / 2 + 0.85, mats.wood, root);
 }
 
 function buildShop(root: TransformNode, scene: Scene, mats: WorldMaterials, def: StructureDef, casters: Mesh[]) {
@@ -70,6 +79,8 @@ function buildShop(root: TransformNode, scene: Scene, mats: WorldMaterials, def:
     const crate = box('shopCrate' + i, scene, 0.75, 0.75, 0.75, -2.6 + i * 0.9, 0.38, def.depth / 2 + 0.55, mats.wood, root);
     casters.push(crate);
   }
+  box('shopSignArm', scene, 0.12, 0.12, 1.4, -2.4, 3.2, def.depth / 2 + 0.2, mats.iron, root);
+  box('shopSign', scene, 1.2, 0.8, 0.12, -2.4, 2.7, def.depth / 2 + 0.85, mats.cloth, root);
 }
 
 function buildTower(root: TransformNode, scene: Scene, mats: WorldMaterials, def: StructureDef, casters: Mesh[]) {

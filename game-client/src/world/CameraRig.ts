@@ -33,6 +33,16 @@ export class CameraRig {
     this.camera.orthoRight = this.orthoSize * this.aspect;
   }
 
+  snapTo(target: Vector3) {
+    const limitX = Math.max(2, this.mapWidth / 2 - 4);
+    const limitZ = Math.max(2, this.mapDepth / 2 - 4);
+    this.camera.target.set(
+      Math.max(-limitX, Math.min(limitX, target.x)),
+      0.8,
+      Math.max(-limitZ, Math.min(limitZ, target.z)),
+    );
+  }
+
   follow(target: Vector3, dt: number) {
     const limitX = Math.max(2, this.mapWidth / 2 - 4);
     const limitZ = Math.max(2, this.mapDepth / 2 - 4);

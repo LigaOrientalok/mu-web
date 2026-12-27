@@ -1,30 +1,54 @@
 # Estado del proyecto — Aetheria MMORPG
 
-## Fase actual: Fase 2 completada (Lorencia jugable)
+## Fase actual: Fase 2.1 completada (Lorencia y personaje visibles en navegador)
 
 - Repo: `aetheria-mmorpg`, rama `main`, `origin` = `https://github.com/LigaOrientalok/mu-web.git`.
 - Stack sin cambios: PostgreSQL + Redis + Node/Express API + Colyseus + React + Babylon.js + TypeScript.
 - Fase 1 (base multijugador, persistencia, economía única, admin) verificada y estable.
-- Fase 2 (ciudad 3D Lorencia): implementada, compilada, probada y verificada en vivo.
+- Fase 2 (ciudad 3D Lorencia) implementada, compilada, probada y pusheada (`ce176f2`).
+- Fase 2.1: corregida la visualización real en navegador y completado el pulido visual de Lorencia y del personaje.
+
+## Diagnóstico y causa raíz (Fase 2.1)
+
+- Antes del fix: `<canvas>` quedaba en `300x150`, WebGL con `avgLum=0` y `distinctColors=1`, `window.__AETHERIA_DIAG__=null`, HUD `HP 0/0`, sin `GameScene` iniciada.
+- Causa 1: `game-client/src/App.tsx` creaba `new GameScene(...)` dentro de `room.onMessage(EV.WELCOME)` justo después de `setWelcome(data)`, cuando `canvasRef.current` aún era `null` (React no había montado el canvas).
+- Causa 2: `setHud({ ...data.character })` en `WELCOME` sobrescribía los valores certeros de `onStateChange` (DTO plano sin `maxHp/str/agi/vit/ene`) → `HP 306/0`.
+- Causa 3: el `useEffect` inicial llamaba `scene.snapTo(...)` pero no `scene.sync(...)`, por lo que el personaje propio no se creaba hasta el siguiente cambio de estado de Colyseus.
+- Correcciones:
+  - `GameScene` se crea ahora en `useEffect([welcome, pushLog])` tras montar el canvas, con cleanup de RAF/scene.
+  - `buildSceneSnapshot(state)` centraliza el snapshot y se llama tanto en `onStateChange` como al inicializar la escena.
+  - `applyHudFromState(state)` alimenta el HUD desde el estado autoritativo.
+  - Callbacks usan `roomRef.current?.send(...)`; `myIdRef` se fija en `WELCOME`.
+  - `window.error`, `unhandledrejection`, `engine.onContextLostObservable` y `onFatalError` muestran errores en pantalla.
+  - Instrumentación `window.__AETHERIA_DIAG__` y logs `[Aetheria Render]` en `scene.ts` (versión de Babylon, canvas, meshes, luces, cámara, `visuals`, `playerPosition`, `frames`, `fps`, `contextLost`).
+
+## Mejoras visuales Fase 2.1
+
+- `world/materials.ts`: texturas procedurales de piedra (sillares), madera (tablones), corteza y follaje; reemplazo de materiales planos.
+- `world/props.ts`: rocas, vallas con jardines, antorchas con llama animada y 4 luces puntuales cálidas; masters instanciados movidos a `y=-200` para evitar ocultar instancias.
+- `world/structures.ts`: cimientos de piedra, vigas diagonales, arco de puerta, contraventanas y carteles colgantes en herrería/tienda.
+- `world/LorenciaWorld.ts`: tone mapping ACES, contraste/exposición, sombras con blur más limpias y `receiveShadows` en suelo/plaza.
+- `entities/CharacterVisual.ts`: torso acorazado, hombreras, yelmo con visera/cresta, espada con guarda/pomo, escudo con emblema, capa, guanteletes, grebas y botas; animación idle/walk/run, barra dinámica y metadatos de picking en todos los meshes.
 
 ## Verificación
 
 - `npm.cmd run typecheck` — OK (8 workspaces).
 - `npm.cmd run build` — OK (cliente, admin y paquetes).
 - `npm.cmd test` — 13/13 OK (3 archivos: `formulas`, `lorencia`, `full-stack`).
-- En vivo vía Cloudflare Tunnel (`https://<subdominio>.trycloudflare.com`, configurado en `game-client/.env.local`):
-  - `/api/health` → `{"status":"ok","db":"up"}`.
-  - Login `niko_player`, personaje `Niko` → `mapId: lorencia`, `safeX/safeZ` persistidos.
-  - `world_lorencia`: 4 NPCs, spawn `(0,6)`, movimiento y `NPC_DIALOG` de Guía Elena OK.
-  - Cliente dev servido con `Minimap`, `INTERACT_NPC`, `NPC_DIALOG`, `lorencia`.
+- Verificación real con Chrome headless/CDP sobre el túnel activo (`game-client/.env.local`, sin URL ni credenciales hardcodeadas en docs):
+  - Login `niko_player`, personaje `Niko` → `lorencia`, HUD `Niko Caballero · Nv 1 | HP 306/306 | MP 74/74 | EXP 0 / 301 | Oro 0 · FUE 28 AGI 18 VIT 26 ENE 10 · Puntos 5`.
+  - Babylon `8.56.2`, canvas `1264x649`, `meshes=699`, `activeMeshes=590..664`, luces `hemi`, `sun`, `torchLight0..3`, `activeCamera=isoCamera` ortográfica, `visuals=9` (1 jugador + 4 NPCs + 4 portales), `playerPosition` presente, `contextLost=false`.
+  - Render WebGL no negro: `avgLum≈110–121`, `distinctColors≈170–193`; sin excepciones JS (solo `404 favicon.ico`).
+  - Clic en suelo y WASD mueven al personaje con pathfinding/colasiones y la cámara sigue al jugador; posición segura persistida entre sesiones.
+  - Capturas reales: `screenshots/01-lorencia-spawn.png`, `screenshots/02-lorencia-movimiento.png`, `screenshots/03-lorencia-camara.png`.
 
-## Entregables Fase 2
+## Entregables Fase 2 (base)
 
-- Datos: `game-data/src/lorencia.json` (estructuras, murallas, torres, puertas, fuente, árboles, farolas, 4 NPCs), `maps.json` (rename `aurelia` → `lorencia`, 4 portales a `vega_ceniza`, retorno `portal_lorencia`).
-- Navegación compartida: `shared/src/navigation.ts` (`isWalkable`, `findPath` A* + smoothing, `moveWithCollisions`, `validateSpawn`).
-- Servidor autoritativo: pathfinding en `MSG.MOVE`, `run`, `MSG.INTERACT_NPC` + `EV.NPC_DIALOG`, validación de spawn y `safeX/safeZ` en `game-server/src/room.ts`.
-- Migración `database/migrations/002_lorencia.sql`: `safe_x`/`safe_z` y `aurelia` → `lorencia`.
-- Cliente 3D modular: `world/materials.ts`, `world/structures.ts`, `world/props.ts`, `world/LorenciaWorld.ts`, `world/CameraRig.ts`, `entities/CharacterVisual.ts`, `ui/Minimap.tsx`, `scene.ts`, `App.tsx`, `styles.css`.
+- Datos: `game-data/src/lorencia.json`, `maps.json` (`aurelia` → `lorencia`, portales a `vega_ceniza` y retorno `portal_lorencia`).
+- Navegación compartida: `shared/src/navigation.ts` (`isWalkable`, `findPath`, `moveWithCollisions`, `validateSpawn`).
+- Servidor autoritativo: pathfinding en `MSG.MOVE`, `MSG.INTERACT_NPC` + `EV.NPC_DIALOG`, `safeX/safeZ` en `game-server/src/room.ts`.
+- Migración `database/migrations/002_lorencia.sql`.
+- Cliente 3D modular: `world/*`, `entities/CharacterVisual.ts`, `ui/Minimap.tsx`, `scene.ts`, `App.tsx`, `styles.css`.
 
 ## Uso local en Windows
 
@@ -38,10 +62,10 @@
 ## Próximos pasos (Fase 3+)
 
 - Implementar tienda/forja de Dorn y Lira sobre la economía única.
-- Mejorar modelo de personaje y animaciones (assets reales en lugar de procedurales).
+- Sustituir modelo procedural por assets/glTF animados.
 - Combate con habilidades visibles, effect feedback y XP en ciudad segura desactivada.
 - Más mapas y contenido de progresión; pruebas de carga multijugador.
 
 ## Estado de documentación
 
-- `PROJECT_STATUS.md`, `ARCHITECTURE.md`, `GAME_DESIGN.md`, `README.md` actualizados para Fase 2.
+- `PROJECT_STATUS.md`, `ARCHITECTURE.md`, `GAME_DESIGN.md`, `README.md` actualizados para Fase 2; `PROJECT_STATUS.md` actualizado para Fase 2.1.

@@ -16,6 +16,32 @@ interface WelcomePayload {
   instanceId: string;
 }
 
+function buildSceneSnapshot(raw: unknown): SceneSnapshot {
+  const state = raw as any;
+  return {
+    mapId: state.mapId,
+    mapName: state.mapName,
+    players: Array.from(state.players.values()).map((p: any) => ({
+      id: p.id, name: p.name, classId: p.classId, level: p.level,
+      x: p.x, z: p.z, rotation: p.rotation, anim: p.anim, moving: p.moving,
+      hp: p.hp, maxHp: p.maxHp, dead: p.dead,
+    })),
+    npcs: Array.from(state.npcs.values()).map((n: any) => ({
+      id: n.id, name: n.name, type: n.type, x: n.x, z: n.z, rotation: n.rotation,
+    })),
+    monsters: Array.from(state.monsters.values()).map((m: any) => ({
+      id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.maxHp,
+      x: m.x, z: m.z, rotation: m.rotation, dead: m.dead,
+    })),
+    drops: Array.from(state.drops.values()).map((d: any) => ({
+      id: d.id, itemId: d.itemId, x: d.x, z: d.z,
+    })),
+    portals: Array.from(state.portals.values()).map((p: any) => ({
+      id: p.id, name: p.name, x: p.x, z: p.z, targetMap: p.targetMap,
+    })),
+  };
+}
+
 export default function App() {
   const [token, setJwt] = useState<string | null>(getToken());
   const [username, setUsername] = useState('');
@@ -37,6 +63,7 @@ export default function App() {
   const [mapInfo, setMapInfo] = useState<{ id: string; name: string; type: string } | null>(null);
   const [dialog, setDialog] = useState<{ name: string; lines: string[] } | null>(null);
   const [connected, setConnected] = useState(false);
+  const [renderError, setRenderError] = useState('');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const roomRef = useRef<Room | null>(null);
   const sceneRef = useRef<GameScene | null>(null);
@@ -112,9 +139,17 @@ export default function App() {
     setConnected(false);
   }
 
-  useEffect(() => () => {
-    sceneRef.current?.dispose();
-    roomRef.current?.leave();
+  useEffect(() => {
+    const onErr = (e: ErrorEvent) => setRenderError(`Error JS: ${e.message}`);
+    const onRej = (e: PromiseRejectionEvent) => setRenderError(`Promesa fallida: ${String(e.reason)}`);
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    return () => {
+      window.removeEventListener('error', onErr);
+      window.removeEventListener('unhandledrejection', onRej);
+      sceneRef.current?.dispose();
+      roomRef.current?.leave();
+    };
   }, []);
 
   async function joinWorld(char: CharacterDTO, targetMap?: string, targetX?: number, targetZ?: number) {
@@ -131,26 +166,22 @@ export default function App() {
         z: targetZ,
       });
       roomRef.current = room;
+      const applyHudFromState = (raw: unknown) => {
+        const me = (raw as any)?.players?.get(myIdRef.current);
+        if (me) setHud({
+          id: me.id, name: me.name, classId: me.classId, level: me.level, exp: me.exp,
+          hp: Math.ceil(me.hp), maxHp: me.maxHp, mp: Math.ceil(me.mp), maxMp: me.maxMp,
+          gold: me.gold, statPoints: me.statPoints, str: me.str, agi: me.agi, vit: me.vit, ene: me.ene,
+          dead: me.dead,
+        });
+      };
       room.onMessage(EV.WELCOME, (data: WelcomePayload) => {
+        myIdRef.current = data.character.id;
         setWelcome(data);
         setInventory(data.items);
         setMapInfo(data.map);
         pushLog(`Conectado a ${data.map.name} (instancia ${data.instanceId.slice(0, 8)})`);
-        if (!canvasRef.current) return;
-        sceneRef.current?.dispose();
-        const scene = new GameScene(canvasRef.current, getMap(data.map.id), {
-          onMove: (x, z, run) => room.send(MSG.MOVE, { x, z, run }),
-          onTarget: id => {
-            room.send(MSG.TARGET, { targetId: id });
-            room.send(MSG.ATTACK, { targetId: id });
-          },
-          onInteract: portalId => room.send(MSG.ENTER_PORTAL, { portalId }),
-          onNpcInteract: npcId => room.send(MSG.INTERACT_NPC, { npcId }),
-        });
-        myIdRef.current = data.character.id;
-        scene.setMyId(data.character.id);
-        sceneRef.current = scene;
-        setHud({ ...data.character });
+        setTimeout(() => applyHudFromState(room.state), 0);
       });
       room.onMessage(EV.INVENTORY, (data: { items: InventoryItemDTO[] }) => setInventory(data.items));
       room.onMessage(EV.SYSTEM, (text: string) => pushLog(typeof text === 'string' ? text : JSON.stringify(text)));
@@ -173,51 +204,60 @@ export default function App() {
       room.onStateChange((raw: unknown) => {
         setConnected(true);
         const state = raw as any;
-        const me = state.players.get(myIdRef.current);
-        if (me) setHud({
-          id: me.id, name: me.name, classId: me.classId, level: me.level, exp: me.exp,
-          hp: Math.ceil(me.hp), maxHp: me.maxHp, mp: Math.ceil(me.mp), maxMp: me.maxMp,
-          gold: me.gold, statPoints: me.statPoints, str: me.str, agi: me.agi, vit: me.vit, ene: me.ene,
-          dead: me.dead,
-        });
-        const snap: SceneSnapshot = {
-          mapId: state.mapId,
-          mapName: state.mapName,
-          players: Array.from(state.players.values()).map((p: any) => ({
-            id: p.id, name: p.name, classId: p.classId, level: p.level,
-            x: p.x, z: p.z, rotation: p.rotation, anim: p.anim, moving: p.moving,
-            hp: p.hp, maxHp: p.maxHp, dead: p.dead,
-          })),
-          npcs: Array.from(state.npcs.values()).map((n: any) => ({
-            id: n.id, name: n.name, type: n.type, x: n.x, z: n.z, rotation: n.rotation,
-          })),
-          monsters: Array.from(state.monsters.values()).map((m: any) => ({
-            id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.maxHp,
-            x: m.x, z: m.z, rotation: m.rotation, dead: m.dead,
-          })),
-          drops: Array.from(state.drops.values()).map((d: any) => ({
-            id: d.id, itemId: d.itemId, x: d.x, z: d.z,
-          })),
-          portals: Array.from(state.portals.values()).map((p: any) => ({
-            id: p.id, name: p.name, x: p.x, z: p.z, targetMap: p.targetMap,
-          })),
-        };
-        sceneRef.current?.sync(snap);
+        applyHudFromState(state);
+        sceneRef.current?.sync(buildSceneSnapshot(state));
       });
       room.send(MSG.READY, {});
-      let last = performance.now();
-      const frame = () => {
-        const now = performance.now();
-        sceneRef.current?.update((now - last) / 1000);
-        last = now;
-        if (roomRef.current === room) requestAnimationFrame(frame);
-      };
-      requestAnimationFrame(frame);
     } catch (err: any) {
       pushLog(`Error al entrar: ${err.message}`);
       setError(err.message);
     }
   }
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!welcome || !canvas) return;
+    let raf = 0;
+    try {
+      const scene = new GameScene(canvas, getMap(welcome.map.id), {
+        onMove: (x, z, run) => roomRef.current?.send(MSG.MOVE, { x, z, run }),
+        onTarget: id => {
+          roomRef.current?.send(MSG.TARGET, { targetId: id });
+          roomRef.current?.send(MSG.ATTACK, { targetId: id });
+        },
+        onInteract: portalId => roomRef.current?.send(MSG.ENTER_PORTAL, { portalId }),
+        onNpcInteract: npcId => roomRef.current?.send(MSG.INTERACT_NPC, { npcId }),
+        onFatalError: message => setRenderError(message),
+      });
+      scene.setMyId(welcome.character.id);
+      myIdRef.current = welcome.character.id;
+      sceneRef.current = scene;
+      setRenderError('');
+      let last = performance.now();
+      const frame = () => {
+        const now = performance.now();
+        scene.update((now - last) / 1000);
+        last = now;
+        raf = requestAnimationFrame(frame);
+      };
+      raf = requestAnimationFrame(frame);
+      const state = roomRef.current?.state as any;
+      if (state) {
+        scene.sync(buildSceneSnapshot(state));
+        const me = state.players?.get(welcome.character.id);
+        if (me) scene.snapTo(me.x, me.z);
+      }
+      return () => {
+        cancelAnimationFrame(raf);
+        scene.dispose();
+        if (sceneRef.current === scene) sceneRef.current = null;
+      };
+    } catch (err: any) {
+      const msg = `Error de render 3D: ${err?.message || err}`;
+      pushLog(msg);
+      setRenderError(msg);
+    }
+  }, [welcome, pushLog]);
 
   if (!token) {
     return <div className="auth-screen">
@@ -272,6 +312,7 @@ export default function App() {
   const myClass = getClass(welcome.character.class);
   return <div className="game-screen">
     <canvas ref={canvasRef} className="viewport" />
+    {renderError && <div className="panel render-error"><b>Error de visualización</b><p>{renderError}</p></div>}
     <div className="hud-top">
       <div className="panel">
         <div className="title">{hud.name || welcome.character.name} <span>{myClass.name} · Nv {hud.level || 1}</span></div>
