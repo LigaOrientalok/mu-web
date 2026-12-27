@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Room, Client } from 'colyseus';
+import { Room, type Client } from '@colyseus/core';
 import { gameConfig, getClass, getItem, getMap, getMonster } from '@aetheria/game-data';
 import {
   EV, MSG,
