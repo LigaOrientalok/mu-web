@@ -49,7 +49,7 @@ export function createApiApp(opts: ApiOptions): Express {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0].message }); return; }
     const { username, email, password } = parsed.data;
-    const rateOk = await opts.coordination.rateLimit(`register:${req.ip}`, 10, 60);
+    const rateOk = await opts.coordination.rateLimit(`register:${req.ip}`, 60, 60);
     if (!rateOk) { res.status(429).json({ error: 'Demasiados intentos' }); return; }
     const hash = await bcrypt.hash(password, 10);
     try {
