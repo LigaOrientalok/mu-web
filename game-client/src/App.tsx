@@ -20,6 +20,7 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [userInput, setUserInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
   const [passInput, setPassInput] = useState('');
   const [chars, setChars] = useState<CharacterDTO[]>([]);
   const [selected, setSelected] = useState<CharacterDTO | null>(null);
@@ -63,7 +64,9 @@ export default function App() {
       const path = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const data = await api<{ token: string; account: { username: string } }>(path, {
         method: 'POST',
-        body: { username: userInput, password: passInput },
+        body: authMode === 'register'
+          ? { username: userInput, email: emailInput, password: passInput }
+          : { username: userInput, password: passInput },
         token: null,
       });
       setToken(data.token);
@@ -206,6 +209,7 @@ export default function App() {
       <form onSubmit={submitAuth}>
         <h2>{authMode === 'login' ? 'Iniciar sesión' : 'Crear cuenta'}</h2>
         <input value={userInput} onChange={e => setUserInput(e.target.value)} placeholder="Usuario" required minLength={3} maxLength={24} />
+        {authMode === 'register' && <input type="email" value={emailInput} onChange={e => setEmailInput(e.target.value)} placeholder="Email" required />}
         <input type="password" value={passInput} onChange={e => setPassInput(e.target.value)} placeholder="Contraseña" required minLength={8} />
         {error && <div className="err">{error}</div>}
         <button type="submit">{authMode === 'login' ? 'Entrar' : 'Registrar'}</button>
