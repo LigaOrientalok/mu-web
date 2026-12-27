@@ -98,7 +98,7 @@ export function createApiApp(opts: ApiOptions): Express {
       if (!hasHighLevel) { res.status(403).json({ error: `Requiere un personaje nivel ${cls.hybridUnlockLevel}` }); return; }
     }
     const stats = computeDerivedStats(cls, cls.base, 1);
-    const city = getMap('aurelia');
+    const city = getMap('lorencia');
     try {
       const char = await opts.repos.characters.create({
         accountId,

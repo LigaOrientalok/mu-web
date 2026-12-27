@@ -1,16 +1,19 @@
 [
   {
-    "id": "aurelia",
-    "name": "Aurelia",
+    "id": "lorencia",
+    "name": "Lorencia",
     "type": "city",
     "width": 70,
     "depth": 70,
-    "spawn": { "x": 0, "z": 0 },
-    "safeRadius": 16,
+    "spawn": { "x": 0, "z": 6 },
+    "safeRadius": 34,
     "ambientColor": "#9ab4d8",
-    "groundColor": "#5c6b4e",
+    "groundColor": "#6b7a54",
     "portals": [
-      { "id": "portal_vega", "name": "Portal a Vega de Ceniza", "x": 0, "z": 24, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 }
+      { "id": "portal_vega", "name": "Puerta Sur · Vega de Ceniza", "x": 0, "z": 30, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 },
+      { "id": "portal_vega_norte", "name": "Puerta Norte · Vega de Ceniza", "x": 0, "z": -30, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 },
+      { "id": "portal_vega_este", "name": "Puerta Este · Vega de Ceniza", "x": 30, "z": 0, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 },
+      { "id": "portal_vega_oeste", "name": "Puerta Oeste · Vega de Ceniza", "x": -30, "z": 0, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 }
     ]
   },
   {
@@ -24,7 +27,7 @@
     "ambientColor": "#b48a78",
     "groundColor": "#6b5b4e",
     "portals": [
-      { "id": "portal_aurelia", "name": "Portal a Aurelia", "x": 0, "z": -28, "radius": 2.4, "targetMap": "aurelia", "targetX": 0, "targetZ": 18 }
+      { "id": "portal_lorencia", "name": "Portal a Lorencia", "x": 0, "z": -28, "radius": 2.4, "targetMap": "lorencia", "targetX": 0, "targetZ": 24 }
     ]
   }
 ]

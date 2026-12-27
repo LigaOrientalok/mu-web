@@ -1,0 +1,96 @@
+{
+  "structures": [
+    { "id": "herreria", "kind": "smithy", "x": -13, "z": -11, "width": 8, "depth": 6, "height": 4.6, "rotation": 0, "wallColor": "#a99478", "roofColor": "#6e3b32" },
+    { "id": "tienda", "kind": "shop", "x": 13, "z": -11, "width": 8, "depth": 6, "height": 4.6, "rotation": 0, "wallColor": "#c2ab88", "roofColor": "#8a4b32" },
+    { "id": "casa_nw", "kind": "house", "x": -14, "z": 10, "width": 7, "depth": 6, "height": 4.2, "rotation": 0, "wallColor": "#c9b594", "roofColor": "#7a4038" },
+    { "id": "casa_ne", "kind": "house", "x": 14, "z": 10, "width": 7, "depth": 6, "height": 4.2, "rotation": 0, "wallColor": "#b9a482", "roofColor": "#5d4a6e" },
+    { "id": "casa_w", "kind": "house", "x": -24, "z": -11, "width": 6, "depth": 6, "height": 3.9, "rotation": 0, "wallColor": "#c6b295", "roofColor": "#7b4b35" },
+    { "id": "casa_e", "kind": "house", "x": 24, "z": -11, "width": 6, "depth": 6, "height": 3.9, "rotation": 0, "wallColor": "#b8a587", "roofColor": "#6d3d35" },
+    { "id": "casa_sw", "kind": "house", "x": -14, "z": 22, "width": 7, "depth": 6, "height": 4.2, "rotation": 0, "wallColor": "#c2ae8c", "roofColor": "#7a4038" },
+    { "id": "casa_se", "kind": "house", "x": 14, "z": 22, "width": 7, "depth": 6, "height": 4.2, "rotation": 0, "wallColor": "#cab797", "roofColor": "#5d4a6e" },
+    { "id": "casa_n1", "kind": "house", "x": -12, "z": -23, "width": 7, "depth": 6, "height": 4.2, "rotation": 0, "wallColor": "#c0ab8a", "roofColor": "#7b4b35" },
+    { "id": "casa_n2", "kind": "house", "x": 12, "z": -23, "width": 7, "depth": 6, "height": 4.2, "rotation": 0, "wallColor": "#b7a483", "roofColor": "#6d3d35" },
+    { "id": "torre_no", "kind": "tower", "x": -32, "z": -32, "width": 4, "depth": 4, "height": 9, "rotation": 0, "wallColor": "#9b9285", "roofColor": "#6e3b32" },
+    { "id": "torre_ne", "kind": "tower", "x": 32, "z": -32, "width": 4, "depth": 4, "height": 9, "rotation": 0, "wallColor": "#9b9285", "roofColor": "#6e3b32" },
+    { "id": "torre_so", "kind": "tower", "x": -32, "z": 32, "width": 4, "depth": 4, "height": 9, "rotation": 0, "wallColor": "#9b9285", "roofColor": "#6e3b32" },
+    { "id": "torre_se", "kind": "tower", "x": 32, "z": 32, "width": 4, "depth": 4, "height": 9, "rotation": 0, "wallColor": "#9b9285", "roofColor": "#6e3b32" },
+    { "id": "puerta_n", "kind": "gate", "x": 0, "z": -33, "width": 6.4, "depth": 2, "height": 6.2, "rotation": 0, "wallColor": "#a89f91", "roofColor": "#6e3b32" },
+    { "id": "puerta_s", "kind": "gate", "x": 0, "z": 33, "width": 6.4, "depth": 2, "height": 6.2, "rotation": 0, "wallColor": "#a89f91", "roofColor": "#6e3b32" },
+    { "id": "puerta_o", "kind": "gate", "x": -33, "z": 0, "width": 6.4, "depth": 2, "height": 6.2, "rotation": 1.5707963268, "wallColor": "#a89f91", "roofColor": "#6e3b32" },
+    { "id": "puerta_e", "kind": "gate", "x": 33, "z": 0, "width": 6.4, "depth": 2, "height": 6.2, "rotation": 1.5707963268, "wallColor": "#a89f91", "roofColor": "#6e3b32" }
+  ],
+  "walls": [
+    { "x": -18, "z": -33, "width": 30, "depth": 2, "height": 4.5 },
+    { "x": 18, "z": -33, "width": 30, "depth": 2, "height": 4.5 },
+    { "x": -18, "z": 33, "width": 30, "depth": 2, "height": 4.5 },
+    { "x": 18, "z": 33, "width": 30, "depth": 2, "height": 4.5 },
+    { "x": -33, "z": -18, "width": 2, "depth": 30, "height": 4.5 },
+    { "x": -33, "z": 18, "width": 2, "depth": 30, "height": 4.5 },
+    { "x": 33, "z": -18, "width": 2, "depth": 30, "height": 4.5 },
+    { "x": 33, "z": 18, "width": 2, "depth": 30, "height": 4.5 }
+  ],
+  "fountain": { "x": 0, "z": 0, "radius": 2.2 },
+  "trees": [
+    { "x": -26, "z": -18, "radius": 1.0, "height": 5.6, "kind": "oak" },
+    { "x": -28, "z": 14, "radius": 1.1, "height": 6.0, "kind": "oak" },
+    { "x": -24, "z": 26, "radius": 0.9, "height": 5.2, "kind": "pine" },
+    { "x": -6, "z": -19, "radius": 0.9, "height": 5.4, "kind": "pine" },
+    { "x": 6, "z": -19, "radius": 0.9, "height": 5.4, "kind": "pine" },
+    { "x": 26, "z": -18, "radius": 1.0, "height": 5.6, "kind": "oak" },
+    { "x": 28, "z": 14, "radius": 1.1, "height": 6.0, "kind": "oak" },
+    { "x": 24, "z": 26, "radius": 0.9, "height": 5.2, "kind": "pine" },
+    { "x": -6, "z": 17, "radius": 0.8, "height": 4.8, "kind": "oak" },
+    { "x": 6, "z": 17, "radius": 0.8, "height": 4.8, "kind": "oak" },
+    { "x": -27, "z": 5, "radius": 0.9, "height": 5.0, "kind": "pine" },
+    { "x": 27, "z": 5, "radius": 0.9, "height": 5.0, "kind": "pine" },
+    { "x": -20, "z": 15, "radius": 0.85, "height": 5.0, "kind": "oak" },
+    { "x": 20, "z": 15, "radius": 0.85, "height": 5.0, "kind": "oak" },
+    { "x": -20, "z": -19, "radius": 0.85, "height": 5.0, "kind": "pine" },
+    { "x": 20, "z": -19, "radius": 0.85, "height": 5.0, "kind": "pine" }
+  ],
+  "lanterns": [
+    { "x": 4.4, "z": -25 }, { "x": -4.4, "z": -25 },
+    { "x": 4.4, "z": -13 }, { "x": -4.4, "z": -13 },
+    { "x": 4.4, "z": 13 }, { "x": -4.4, "z": 13 },
+    { "x": 4.4, "z": 25 }, { "x": -4.4, "z": 25 },
+    { "x": 13, "z": 4.4 }, { "x": -13, "z": 4.4 },
+    { "x": 25, "z": 4.4 }, { "x": -25, "z": 4.4 },
+    { "x": 13, "z": -4.4 }, { "x": -13, "z": -4.4 },
+    { "x": 25, "z": -4.4 }, { "x": -25, "z": -4.4 }
+  ],
+  "npcs": [
+    {
+      "id": "guia_elena", "name": "Guía Elena", "type": "bienvenida",
+      "x": 3.6, "z": 8, "rotation": -2.4,
+      "dialogue": [
+        "Bienvenida a Lorencia, aventurero.",
+        "Haz clic en el suelo para caminar o usa WASD; yo te guío en los primeros pasos.",
+        "Habla con el Herrero Dorn o la Comerciante Lira cuando lo necesites."
+      ]
+    },
+    {
+      "id": "herrero_dorn", "name": "Herrero Dorn", "type": "herrero",
+      "x": -8, "z": -11, "rotation": 1.5708,
+      "dialogue": [
+        "Forjo armas y armaduras para quienes protegen Lorencia.",
+        "Muy pronto podrás templar tu equipo en mi fragua."
+      ]
+    },
+    {
+      "id": "comerciante_lira", "name": "Comerciante Lira", "type": "comerciante",
+      "x": 8, "z": -11, "rotation": -1.5708,
+      "dialogue": [
+        "Pociones y provisiones para tus viajes más allá de la muralla.",
+        "Lorencia tiene una sola economía: todo el oro vale lo mismo."
+      ]
+    },
+    {
+      "id": "guardia_roland", "name": "Guardia Roland", "type": "guardia",
+      "x": 0, "z": 27, "rotation": 3.1416,
+      "dialogue": [
+        "La puerta sur conduce a Vega de Ceniza.",
+        "Dentro de las murallas de Lorencia estarás a salvo."
+      ]
+    }
+  ]
+}

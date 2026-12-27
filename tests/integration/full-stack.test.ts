@@ -7,7 +7,8 @@ import { Client } from 'colyseus.js';
 import { createPool, createRepositories, MemoryCoordination, runMigrations, type Repositories } from '@aetheria/database';
 import { createApiApp } from '@aetheria/api/dist/app.js';
 import { startGameServer } from '@aetheria/game-server/dist/index.js';
-import { EV, MSG } from '@aetheria/shared';
+import { EV, MSG, isWalkable } from '@aetheria/shared';
+import { getMap } from '@aetheria/game-data';
 
 const PG_DIR = 'C:/Users/Niko/AppData/Local/Temp/opencode/pg-aetheria-test';
 const PG_PORT = 55433;
@@ -98,7 +99,7 @@ describe('integración real: PostgreSQL + API + Colyseus', () => {
     const char = await createChar(token, `Knight${suffix}`, 'caballero');
     expect(char.class).toBe('caballero');
     expect(char.level).toBe(1);
-    expect(char.mapId).toBe('aurelia');
+    expect(char.mapId).toBe('lorencia');
 
     await request(api).post('/api/characters')
       .set('Authorization', `Bearer ${token}`)
@@ -191,13 +192,61 @@ describe('integración real: PostgreSQL + API + Colyseus', () => {
     });
     roomA.send(MSG.MOVE, { x: 0, z: -27 });
     await waitFor(() => Math.abs((roomA.state as any).players.get(charA.id).z + 27) < 2, 'caminar al portal', 15000);
-    roomA.send(MSG.ENTER_PORTAL, { portalId: 'portal_aurelia' });
+    roomA.send(MSG.ENTER_PORTAL, { portalId: 'portal_lorencia' });
     const changed = await portalPromise;
-    expect(changed.mapId).toBe('aurelia');
+    expect(changed.mapId).toBe('lorencia');
     const afterPortal = await repos.characters.getById(charA.id);
-    expect(afterPortal!.mapId).toBe('aurelia');
+    expect(afterPortal!.mapId).toBe('lorencia');
 
     roomA.leave();
     roomB.leave();
   }, 90000);
+
+  it('Lorencia: NPCs, colisiones y posición segura persistida', async () => {
+    const suffix = (Date.now() + 2).toString().slice(-6);
+    const user = await register(`Citizen${suffix}`);
+    const char = await createChar(user.token, `Ciudadano${suffix}`, 'caballero');
+    const client = new Client(wsUrl);
+    const room = await client.joinOrCreate('world_lorencia', { token: user.token, characterId: char.id });
+
+    const welcome = new Promise<any>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('sin welcome lorencia')), 10000);
+      room.onMessage(EV.WELCOME, (d: any) => { clearTimeout(t); resolve(d); });
+    });
+    room.onMessage(EV.SYSTEM, () => {});
+    room.send(MSG.READY, {});
+    expect((await welcome).map.id).toBe('lorencia');
+
+    await waitFor(() => (room.state as any).npcs.size === 4, '4 NPCs en Lorencia');
+    const npc = (room.state as any).npcs.get('guia_elena');
+    expect(npc.name).toBe('Guía Elena');
+
+    room.send(MSG.MOVE, { x: -14, z: -11 });
+    await new Promise(r => setTimeout(r, 1200));
+    const blocked = (room.state as any).players.get(char.id);
+    expect(isWalkable(blocked.x, blocked.z, getMap('lorencia'))).toBe(true);
+
+    room.send(MSG.MOVE, { x: 2.5, z: 7.5 });
+    await waitFor(() => {
+      const p = (room.state as any).players.get(char.id);
+      return Math.hypot(p.x - 2.5, p.z - 7.5) < 1;
+    }, 'acercarse a Guía Elena');
+
+    const dialog = new Promise<any>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('sin diálogo NPC')), 10000);
+      room.onMessage(EV.NPC_DIALOG, (d: any) => { clearTimeout(t); resolve(d); });
+    });
+    room.send(MSG.INTERACT_NPC, { npcId: 'guia_elena' });
+    const reply = await dialog;
+    expect(reply.name).toBe('Guía Elena');
+    expect(reply.dialogue.length).toBeGreaterThan(0);
+
+    await new Promise(r => setTimeout(r, 1200));
+    const saved = await repos.characters.getById(char.id);
+    expect(saved!.mapId).toBe('lorencia');
+    expect(isWalkable(saved!.safeX, saved!.safeZ, getMap('lorencia'))).toBe(true);
+    expect(saved!.safeX).toBeGreaterThan(-34);
+
+    room.leave();
+  }, 60000);
 });

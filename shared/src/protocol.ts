@@ -8,6 +8,7 @@ export const MSG = {
   PICKUP: 'pickup',
   USE_ITEM: 'use_item',
   ENTER_PORTAL: 'enter_portal',
+  INTERACT_NPC: 'interact_npc',
   ALLOCATE_STAT: 'allocate_stat',
   CHAT: 'chat',
   READY: 'ready',
@@ -23,15 +24,21 @@ export const EV = {
   MAP_CHANGED: 'map_changed',
   PLAYER_DIED: 'player_died',
   INVENTORY: 'inventory',
+  NPC_DIALOG: 'npc_dialog',
 } as const;
 
-export const moveSchema = z.object({ x: z.number().finite(), z: z.number().finite() });
+export const moveSchema = z.object({
+  x: z.number().finite(),
+  z: z.number().finite(),
+  run: z.boolean().optional(),
+});
 export const targetSchema = z.object({ targetId: z.string().nullable() });
 export const attackSchema = z.object({ targetId: z.string() });
 export const castSkillSchema = z.object({ skillId: z.string(), targetId: z.string().nullable() });
 export const pickupSchema = z.object({ dropId: z.string() });
 export const useItemSchema = z.object({ itemId: z.string() });
 export const enterPortalSchema = z.object({ portalId: z.string() });
+export const npcInteractSchema = z.object({ npcId: z.string() });
 export const allocateStatSchema = z.object({
   stat: z.enum(['str', 'agi', 'vit', 'ene']),
 });
@@ -44,6 +51,7 @@ export type CastSkillIntent = z.infer<typeof castSkillSchema>;
 export type PickupIntent = z.infer<typeof pickupSchema>;
 export type UseItemIntent = z.infer<typeof useItemSchema>;
 export type EnterPortalIntent = z.infer<typeof enterPortalSchema>;
+export type NpcInteractIntent = z.infer<typeof npcInteractSchema>;
 export type AllocateStatIntent = z.infer<typeof allocateStatSchema>;
 export type ChatIntent = z.infer<typeof chatSchema>;
 

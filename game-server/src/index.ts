@@ -40,6 +40,15 @@ export async function startGameServer(opts: StartGameServerOptions = {}) {
       maxClients: 100,
     });
   }
+  server.define('world_aurelia', WorldRoom, {
+    mapId: 'lorencia',
+    repos,
+    coordination,
+    secret,
+    nodeId,
+    config: gameConfig,
+    maxClients: 100,
+  });
   const port = opts.port ?? Number(process.env.GAME_PORT || 2567);
   await server.listen(port);
   const actualPort = (httpServer.address() as { port: number }).port;

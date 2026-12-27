@@ -27,6 +27,8 @@ export interface CharacterRow {
   map_id: string;
   x: number;
   z: number;
+  safe_x: number;
+  safe_z: number;
   gold: string;
   created_at: Date;
   updated_at: Date;
@@ -46,6 +48,8 @@ export interface CharacterSnapshot {
   mapId: string;
   x: number;
   z: number;
+  safeX: number;
+  safeZ: number;
   gold: number;
 }
 
@@ -76,6 +80,8 @@ export function rowToSnapshot(row: CharacterRow): CharacterSnapshot {
     mapId: row.map_id,
     x: row.x,
     z: row.z,
+    safeX: row.safe_x,
+    safeZ: row.safe_z,
     gold: Number(row.gold),
   };
 }

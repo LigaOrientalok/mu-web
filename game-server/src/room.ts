@@ -4,13 +4,14 @@ import { gameConfig, getClass, getItem, getMap, getMonster } from '@aetheria/gam
 import {
   EV, MSG,
   allocateStatSchema, attackSchema, castSkillSchema, chatSchema, enterPortalSchema,
-  moveSchema, pickupSchema, targetSchema, useItemSchema,
-  clampPosition, computeDamage, computeDerivedStats, distance2D, expForLevel,
-  type GameConfig, type ItemDef, type MonsterDef,
+  moveSchema, npcInteractSchema, pickupSchema, targetSchema, useItemSchema,
+  computeDamage, computeDerivedStats, distance2D, expForLevel,
+  findPath, isWalkable, moveWithCollisions, validateSpawn,
+  type GameConfig, type ItemDef, type MonsterDef, type Point2D,
 } from '@aetheria/shared';
 import type { CharacterSnapshot, Coordination, Repositories } from '@aetheria/database';
 import { verifyToken } from './auth.js';
-import { WorldState, PlayerState, MonsterState, DropState, PortalState } from './state.js';
+import { WorldState, PlayerState, MonsterState, DropState, PortalState, NpcState } from './state.js';
 import type { CharacterWithItems, ItemInstance } from '@aetheria/database';
 
 interface MonsterRuntime {
@@ -31,6 +32,9 @@ interface PlayerRuntime {
   char: CharacterWithItems;
   destX: number | null;
   destZ: number | null;
+  path: Point2D[];
+  running: boolean;
+  lastNpcInteractAt: number;
   lastAttackAt: number;
   skillCooldowns: Map<string, number>;
   respawnAt: number;
@@ -49,7 +53,7 @@ export interface WorldRoomOptions {
 }
 
 export class WorldRoom extends Room<WorldState> {
-  private map = getMap('aurelia');
+  private map = getMap('lorencia');
   private config: GameConfig = gameConfig;
   private repos!: Repositories;
   private coordination!: Coordination;
@@ -85,6 +89,17 @@ export class WorldRoom extends Room<WorldState> {
       this.state.portals.set(p.id, p);
     }
 
+    for (const def of this.map.npcs) {
+      const n = new NpcState();
+      n.id = def.id;
+      n.name = def.name;
+      n.type = def.type;
+      n.x = def.x;
+      n.z = def.z;
+      n.rotation = def.rotation;
+      this.state.npcs.set(n.id, n);
+    }
+
     for (const def of this.config.monsters.filter(m => m.mapId === this.map.id)) {
       for (const pos of def.spawn) {
         this.spawnMonster(def, pos.x, pos.z);
@@ -100,9 +115,39 @@ export class WorldRoom extends Room<WorldState> {
       const rt = this.players.get(client.sessionId);
       const parsed = moveSchema.safeParse(raw);
       if (!rt || rt.state.dead || !parsed.success) return;
-      const clamped = clampPosition(parsed.data.x, parsed.data.z, this.map.width, this.map.depth);
-      rt.destX = clamped.x;
-      rt.destZ = clamped.z;
+      const target = validateSpawn(parsed.data.x, parsed.data.z, this.map);
+      const path = findPath({ x: rt.state.x, z: rt.state.z }, target, this.map);
+      if (path.length === 0) {
+        rt.path = [];
+        rt.destX = rt.destZ = null;
+        rt.running = false;
+        return;
+      }
+      rt.path = path;
+      rt.running = parsed.data.run === true;
+      const last = path[path.length - 1];
+      rt.destX = last.x;
+      rt.destZ = last.z;
+    });
+
+    this.onMessage(MSG.INTERACT_NPC, (client, raw) => {
+      const rt = this.players.get(client.sessionId);
+      const parsed = npcInteractSchema.safeParse(raw);
+      if (!rt || rt.state.dead || !parsed.success) return;
+      const now = Date.now();
+      if (now - rt.lastNpcInteractAt < 350) return;
+      const def = this.map.npcs.find(n => n.id === parsed.data.npcId);
+      if (!def || distance2D(rt.state.x, rt.state.z, def.x, def.z) > 3.5) {
+        rt.client.send(EV.SYSTEM, 'Acércate al NPC para interactuar.');
+        return;
+      }
+      rt.lastNpcInteractAt = now;
+      rt.state.rotation = Math.atan2(def.z - rt.state.z, def.x - rt.state.x);
+      rt.path = [];
+      rt.destX = rt.destZ = null;
+      rt.client.send(EV.NPC_DIALOG, {
+        id: def.id, name: def.name, type: def.type, dialogue: def.dialogue,
+      });
     });
 
     this.onMessage(MSG.TARGET, (client, raw) => {
@@ -223,13 +268,26 @@ export class WorldRoom extends Room<WorldState> {
     state.gold = char.gold;
     state.hp = Math.min(char.hp, computeDerivedStats(getClass(char.class), char.attributes, char.level).maxHp);
     state.mp = char.mp;
-    state.x = char.mapId === this.map.id ? char.x : this.map.spawn.x;
-    state.z = char.mapId === this.map.id ? char.z : this.map.spawn.z;
+    let spawnPos: Point2D;
+    if (char.mapId !== this.map.id) {
+      spawnPos = validateSpawn(this.map.spawn.x, this.map.spawn.z, this.map);
+    } else if (isWalkable(char.x, char.z, this.map)) {
+      spawnPos = { x: char.x, z: char.z };
+    } else if (isWalkable(char.safeX, char.safeZ, this.map)) {
+      spawnPos = { x: char.safeX, z: char.safeZ };
+    } else {
+      spawnPos = validateSpawn(char.x, char.z, this.map);
+    }
+    state.x = spawnPos.x;
+    state.z = spawnPos.z;
     this.refreshDerivedForState(state, char);
 
     const runtime: PlayerRuntime = {
       client, state, char,
       destX: null, destZ: null,
+      path: [],
+      running: false,
+      lastNpcInteractAt: 0,
       lastAttackAt: 0,
       skillCooldowns: new Map(),
       respawnAt: 0,
@@ -277,6 +335,9 @@ export class WorldRoom extends Room<WorldState> {
     const rt = this.players.get(client.sessionId);
     if (rt) {
       rt.destX = rt.destZ = null;
+      rt.path = [];
+      rt.state.moving = false;
+      rt.state.anim = 'idle';
       await this.saveRuntime(rt);
       await this.coordination.removePresence(rt.char.id);
       this.state.players.delete(rt.char.id);
@@ -332,16 +393,42 @@ export class WorldRoom extends Room<WorldState> {
   }
 
   private tickPlayerMovement(rt: PlayerRuntime, dt: number) {
-    if (rt.destX === null || rt.destZ === null) return;
-    const dx = rt.destX - rt.state.x;
-    const dz = rt.destZ - rt.state.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 0.08) { rt.destX = rt.destZ = null; return; }
-    const step = Math.min(d, this.getStats(rt).moveSpeed * dt);
-    const pos = clampPosition(rt.state.x + (dx / d) * step, rt.state.z + (dz / d) * step, this.map.width, this.map.depth);
-    rt.state.rotation = Math.atan2(dz, dx);
-    rt.state.x = pos.x;
-    rt.state.z = pos.z;
+    if (rt.path.length === 0) {
+      if (rt.state.moving || rt.state.anim !== 'idle') {
+        rt.state.moving = false;
+        rt.state.anim = 'idle';
+        rt.running = false;
+      }
+      return;
+    }
+    const speed = this.getStats(rt).moveSpeed * (rt.running ? 1.45 : 1);
+    let remaining = speed * dt;
+    let moved = false;
+    while (remaining > 0.0001 && rt.path.length > 0) {
+      const wp = rt.path[0];
+      const dx = wp.x - rt.state.x;
+      const dz = wp.z - rt.state.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.08) { rt.path.shift(); continue; }
+      const step = Math.min(d, remaining);
+      const next = moveWithCollisions(
+        { x: rt.state.x, z: rt.state.z },
+        (dx / d) * step,
+        (dz / d) * step,
+        this.map
+      );
+      const advanced = Math.hypot(next.x - rt.state.x, next.z - rt.state.z);
+      if (advanced < 0.0001) { rt.path = []; break; }
+      rt.state.rotation = Math.atan2(next.z - rt.state.z, next.x - rt.state.x);
+      rt.state.x = next.x;
+      rt.state.z = next.z;
+      remaining -= advanced;
+      moved = true;
+      if (Math.hypot(wp.x - next.x, wp.z - next.z) < 0.08) rt.path.shift();
+    }
+    if (rt.path.length === 0) { rt.destX = rt.destZ = null; rt.running = false; }
+    rt.state.moving = moved;
+    rt.state.anim = moved ? (rt.running ? 'run' : 'walk') : 'idle';
   }
 
   private tickPlayerCombat(rt: PlayerRuntime, now: number) {
@@ -516,11 +603,15 @@ export class WorldRoom extends Room<WorldState> {
       rt.client.send(EV.SYSTEM, 'Acércate al portal para usarlo.');
       return;
     }
-    rt.char.mapId = portal.targetMap;
-    rt.state.x = portal.targetX;
-    rt.state.z = portal.targetZ;
+    const targetMap = getMap(portal.targetMap);
+    const dest = validateSpawn(portal.targetX, portal.targetZ, targetMap);
+    rt.char.mapId = targetMap.id;
+    rt.state.x = dest.x;
+    rt.state.z = dest.z;
+    rt.path = [];
+    rt.destX = rt.destZ = null;
     await this.saveRuntime(rt);
-    rt.client.send(EV.MAP_CHANGED, { mapId: portal.targetMap, x: portal.targetX, z: portal.targetZ });
+    rt.client.send(EV.MAP_CHANGED, { mapId: targetMap.id, x: dest.x, z: dest.z });
   }
 
   private tickMonster(m: MonsterRuntime, dt: number, now: number) {
@@ -548,7 +639,7 @@ export class WorldRoom extends Room<WorldState> {
         const step = Math.min(nearestDist - m.def.attackRange, m.def.moveSpeed * dt);
         const dx = (nearest.state.x - m.state.x) / nearestDist;
         const dz = (nearest.state.z - m.state.z) / nearestDist;
-        const pos = clampPosition(m.state.x + dx * step, m.state.z + dz * step, this.map.width, this.map.depth);
+        const pos = moveWithCollisions({ x: m.state.x, z: m.state.z }, dx * step, dz * step, this.map);
         m.state.x = pos.x;
         m.state.z = pos.z;
         m.state.rotation = Math.atan2(dz, dx);
@@ -575,6 +666,9 @@ export class WorldRoom extends Room<WorldState> {
     rt.state.dead = true;
     rt.state.hp = 0;
     rt.destX = rt.destZ = null;
+    rt.path = [];
+    rt.state.moving = false;
+    rt.state.anim = 'idle';
     rt.state.targetId = '';
     rt.respawnAt = Date.now() + 4000;
     const lostGold = Math.floor(rt.char.gold * 0.03);
@@ -586,8 +680,11 @@ export class WorldRoom extends Room<WorldState> {
 
   private respawnPlayer(rt: PlayerRuntime) {
     rt.state.dead = false;
-    rt.state.x = this.map.spawn.x;
-    rt.state.z = this.map.spawn.z;
+    const safe = isWalkable(rt.char.safeX, rt.char.safeZ, this.map)
+      ? { x: rt.char.safeX, z: rt.char.safeZ }
+      : validateSpawn(this.map.spawn.x, this.map.spawn.z, this.map);
+    rt.state.x = safe.x;
+    rt.state.z = safe.z;
     rt.state.hp = Math.floor(rt.state.maxHp * 0.6);
     rt.state.mp = Math.floor(rt.state.maxMp * 0.6);
     rt.client.send(EV.SYSTEM, 'Has renacido en el punto de aparición.');
@@ -625,6 +722,8 @@ export class WorldRoom extends Room<WorldState> {
       mapId: rt.char.mapId,
       x: rt.state.x,
       z: rt.state.z,
+      safeX: rt.char.safeX,
+      safeZ: rt.char.safeZ,
       gold: rt.char.gold,
     };
   }
@@ -634,6 +733,10 @@ export class WorldRoom extends Room<WorldState> {
     rt.char.mp = Math.ceil(rt.state.mp);
     rt.char.x = rt.state.x;
     rt.char.z = rt.state.z;
+    if (this.isInSafeZone(rt.state.x, rt.state.z) && isWalkable(rt.state.x, rt.state.z, this.map)) {
+      rt.char.safeX = rt.state.x;
+      rt.char.safeZ = rt.state.z;
+    }
     rt.char.exp = rt.state.exp;
     rt.char.gold = rt.state.gold;
     rt.char.level = rt.state.level;

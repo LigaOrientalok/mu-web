@@ -20,7 +20,18 @@ export class PlayerState extends Schema {
   @type('float32') z = 0;
   @type('float32') rotation = 0;
   @type('string') targetId = '';
+  @type('string') anim = 'idle';
+  @type('boolean') moving = false;
   @type('boolean') dead = false;
+}
+
+export class NpcState extends Schema {
+  @type('string') id = '';
+  @type('string') name = '';
+  @type('string') type = '';
+  @type('float32') x = 0;
+  @type('float32') z = 0;
+  @type('float32') rotation = 0;
 }
 
 export class MonsterState extends Schema {
@@ -60,4 +71,5 @@ export class WorldState extends Schema {
   @type({ map: MonsterState }) monsters = new MapSchema<MonsterState>();
   @type({ map: DropState }) drops = new MapSchema<DropState>();
   @type({ map: PortalState }) portals = new MapSchema<PortalState>();
+  @type({ map: NpcState }) npcs = new MapSchema<NpcState>();
 }

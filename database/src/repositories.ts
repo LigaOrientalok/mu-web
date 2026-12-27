@@ -77,12 +77,12 @@ export class CharacterRepository {
       let res;
       try {
         res = await client.query<CharacterRow>(
-          `INSERT INTO characters (account_id, name, class, str, agi, vit, ene, hp, mp, map_id, x, z)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+          `INSERT INTO characters (account_id, name, class, str, agi, vit, ene, hp, mp, map_id, x, z, safe_x, safe_z)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
           [
             input.accountId, input.name, input.cls,
             input.attributes.str, input.attributes.agi, input.attributes.vit, input.attributes.ene,
-            input.hp, input.mp, input.mapId, input.x, input.z,
+            input.hp, input.mp, input.mapId, input.x, input.z, input.x, input.z,
           ]
         );
       } catch (err: any) {
@@ -137,12 +137,12 @@ export class CharacterRepository {
       await client.query(
         `UPDATE characters SET
           level=$2, exp=$3, stat_points=$4, str=$5, agi=$6, vit=$7, ene=$8,
-          hp=$9, mp=$10, map_id=$11, x=$12, z=$13, gold=$14, updated_at=now()
+          hp=$9, mp=$10, map_id=$11, x=$12, z=$13, safe_x=$14, safe_z=$15, gold=$16, updated_at=now()
          WHERE id=$1`,
         [
           char.id, char.level, char.exp, char.statPoints,
           char.attributes.str, char.attributes.agi, char.attributes.vit, char.attributes.ene,
-          char.hp, char.mp, char.mapId, char.x, char.z, char.gold,
+          char.hp, char.mp, char.mapId, char.x, char.z, char.safeX, char.safeZ, char.gold,
         ]
       );
       if (items) {

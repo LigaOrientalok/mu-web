@@ -104,6 +104,60 @@ export const portalDefSchema = z.object({
 });
 export type PortalDef = z.infer<typeof portalDefSchema>;
 
+export const obstacleDefSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('box'),
+    x: z.number(), z: z.number(),
+    width: z.number().positive(), depth: z.number().positive(),
+    label: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal('circle'),
+    x: z.number(), z: z.number(),
+    radius: z.number().positive(),
+    label: z.string().optional(),
+  }),
+]);
+export type ObstacleDef = z.infer<typeof obstacleDefSchema>;
+
+export const npcDefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  type: z.enum(['herrero', 'comerciante', 'bienvenida', 'guardia']),
+  x: z.number(), z: z.number(),
+  rotation: z.number(),
+  dialogue: z.array(z.string().min(1)).min(1),
+});
+export type NpcDef = z.infer<typeof npcDefSchema>;
+
+export const structureDefSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['house', 'smithy', 'shop', 'gate', 'tower']),
+  x: z.number(), z: z.number(),
+  width: z.number().positive(), depth: z.number().positive(), height: z.number().positive(),
+  rotation: z.number().default(0),
+  wallColor: z.string().min(4),
+  roofColor: z.string().min(4),
+});
+export type StructureDef = z.infer<typeof structureDefSchema>;
+
+export const treeDefSchema = z.object({
+  x: z.number(), z: z.number(),
+  radius: z.number().positive(), height: z.number().positive(),
+  kind: z.enum(['oak', 'pine']),
+});
+export type TreeDef = z.infer<typeof treeDefSchema>;
+
+export const cityLayoutSchema = z.object({
+  structures: z.array(structureDefSchema),
+  trees: z.array(treeDefSchema),
+  lanterns: z.array(z.object({ x: z.number(), z: z.number() })),
+  fountain: z.object({ x: z.number(), z: z.number(), radius: z.number().positive() }),
+  walls: z.array(z.object({ x: z.number(), z: z.number(), width: z.number().positive(), depth: z.number().positive(), height: z.number().positive() })),
+  npcs: z.array(npcDefSchema),
+});
+export type CityLayout = z.infer<typeof cityLayoutSchema>;
+
 export const mapDefSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -115,6 +169,9 @@ export const mapDefSchema = z.object({
   ambientColor: z.string().min(4),
   groundColor: z.string().min(4),
   portals: z.array(portalDefSchema),
+  obstacles: z.array(obstacleDefSchema).default([]),
+  npcs: z.array(npcDefSchema).default([]),
+  layout: cityLayoutSchema.optional(),
 });
 export type MapDef = z.infer<typeof mapDefSchema>;
 

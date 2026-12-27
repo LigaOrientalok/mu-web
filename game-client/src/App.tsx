@@ -4,6 +4,7 @@ import { getClass, getMap, getItem, gameConfig } from '@aetheria/game-data';
 import { EV, MSG, expForLevel, type InventoryItemDTO } from '@aetheria/shared';
 import { api, getToken, setToken, type CharacterDTO } from './api';
 import { GameScene, type SceneSnapshot } from './scene';
+import { Minimap } from './ui/Minimap';
 
 const GAME_URL = (import.meta as any).env?.VITE_GAME_URL || 'ws://localhost:2567';
 
@@ -34,6 +35,8 @@ export default function App() {
   const [hud, setHud] = useState<Record<string, any>>({});
   const [inventory, setInventory] = useState<InventoryItemDTO[]>([]);
   const [mapInfo, setMapInfo] = useState<{ id: string; name: string; type: string } | null>(null);
+  const [dialog, setDialog] = useState<{ name: string; lines: string[] } | null>(null);
+  const [connected, setConnected] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const roomRef = useRef<Room | null>(null);
   const sceneRef = useRef<GameScene | null>(null);
@@ -44,6 +47,8 @@ export default function App() {
   const pushLog = useCallback((line: string) => {
     setLog(prev => [...prev.slice(-60), line]);
   }, []);
+
+  const getMinimap = useCallback(() => sceneRef.current?.getMinimapData() ?? null, []);
 
   const refreshChars = useCallback(async () => {
     const data = await api<CharacterDTO[]>('/api/characters');
@@ -103,6 +108,8 @@ export default function App() {
     setMapInfo(null);
     setInventory([]);
     setHud({});
+    setDialog(null);
+    setConnected(false);
   }
 
   useEffect(() => () => {
@@ -115,7 +122,7 @@ export default function App() {
     leaveRoom();
     characterRef.current = char;
     setSelected(char);
-    const mapId = targetMap || char.mapId || 'aurelia';
+    const mapId = targetMap || char.mapId || 'lorencia';
     try {
       const room = await clientRef.current.joinOrCreate(`world_${mapId}`, {
         token,
@@ -132,12 +139,13 @@ export default function App() {
         if (!canvasRef.current) return;
         sceneRef.current?.dispose();
         const scene = new GameScene(canvasRef.current, getMap(data.map.id), {
-          onMove: (x, z) => room.send(MSG.MOVE, { x, z }),
+          onMove: (x, z, run) => room.send(MSG.MOVE, { x, z, run }),
           onTarget: id => {
             room.send(MSG.TARGET, { targetId: id });
             room.send(MSG.ATTACK, { targetId: id });
           },
           onInteract: portalId => room.send(MSG.ENTER_PORTAL, { portalId }),
+          onNpcInteract: npcId => room.send(MSG.INTERACT_NPC, { npcId }),
         });
         myIdRef.current = data.character.id;
         scene.setMyId(data.character.id);
@@ -150,6 +158,10 @@ export default function App() {
         pushLog(`+${data.exp} EXP, +${data.gold} oro`);
         setHud(h => ({ ...h, exp: data.exp, gold: data.gold, level: data.level }));
       });
+      room.onMessage(EV.NPC_DIALOG, (data: { name: string; dialogue: string[] }) => {
+        setDialog({ name: data.name, lines: data.dialogue });
+        pushLog(`[${data.name}] ${data.dialogue[0] || ''}`);
+      });
       room.onMessage(EV.CHAT, (data: any) => pushLog(`[${data.name}] ${data.text}`));
       room.onMessage(EV.PLAYER_DIED, (data: any) => pushLog(`Has muerto ante ${data.killer}. -${data.lostGold} oro`));
       room.onMessage(EV.MAP_CHANGED, (data: any) => {
@@ -159,6 +171,7 @@ export default function App() {
         joinWorld(c, data.mapId, data.x, data.z);
       });
       room.onStateChange((raw: unknown) => {
+        setConnected(true);
         const state = raw as any;
         const me = state.players.get(myIdRef.current);
         if (me) setHud({
@@ -172,11 +185,15 @@ export default function App() {
           mapName: state.mapName,
           players: Array.from(state.players.values()).map((p: any) => ({
             id: p.id, name: p.name, classId: p.classId, level: p.level,
-            x: p.x, z: p.z, rotation: p.rotation, hp: p.hp, maxHp: p.maxHp, dead: p.dead,
+            x: p.x, z: p.z, rotation: p.rotation, anim: p.anim, moving: p.moving,
+            hp: p.hp, maxHp: p.maxHp, dead: p.dead,
+          })),
+          npcs: Array.from(state.npcs.values()).map((n: any) => ({
+            id: n.id, name: n.name, type: n.type, x: n.x, z: n.z, rotation: n.rotation,
           })),
           monsters: Array.from(state.monsters.values()).map((m: any) => ({
             id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.maxHp,
-            x: m.x, z: m.z, dead: m.dead,
+            x: m.x, z: m.z, rotation: m.rotation, dead: m.dead,
           })),
           drops: Array.from(state.drops.values()).map((d: any) => ({
             id: d.id, itemId: d.itemId, x: d.x, z: d.z,
@@ -267,11 +284,18 @@ export default function App() {
         </div>}
       </div>
       <div className="panel map-panel">
+        <div className="conn"><span className={connected ? 'dot on' : 'dot'} /> {connected ? 'En línea' : 'Reconectando'}</div>
         <b>{mapInfo?.name}</b> · {mapInfo?.type === 'city' ? 'Zona segura' : 'Zona de combate'}
         <div>{Array.from((roomRef.current?.state?.players || new Map()).keys()).length} jugadores en sala</div>
+        <div className="hint">Clic: mover · WASD: caminar · Shift: correr</div>
+        <Minimap getData={getMinimap} />
         <button onClick={() => setShowBag(v => !v)}>Inventario ({inventory.length})</button>
       </div>
     </div>
+    {dialog && <div className="panel dialog">
+      <div className="dialog-head"><b>{dialog.name}</b><button onClick={() => setDialog(null)}>×</button></div>
+      {dialog.lines.map((line, i) => <p key={i}>{line}</p>)}
+    </div>}
     {showBag && <div className="panel bag">
       <h3>Inventario</h3>
       {inventory.length === 0 && <p>Vacío</p>}
