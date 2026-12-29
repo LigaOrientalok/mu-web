@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Client, Room } from 'colyseus.js';
 import { getClass, getMap, getItem, gameConfig } from '@aetheria/game-data';
-import { EV, MSG, expForLevel, type InventoryItemDTO } from '@aetheria/shared';
+import { EV, MSG, expForLevel, type InventoryItemDTO, type CombatEvent, type SkillElement } from '@aetheria/shared';
 import { api, getToken, setToken, type CharacterDTO } from './api';
 import { GameScene, type SceneSnapshot } from './scene';
 import { Minimap } from './ui/Minimap';
@@ -24,14 +24,16 @@ function buildSceneSnapshot(raw: unknown): SceneSnapshot {
     players: Array.from(state.players.values()).map((p: any) => ({
       id: p.id, name: p.name, classId: p.classId, level: p.level,
       x: p.x, z: p.z, rotation: p.rotation, anim: p.anim, moving: p.moving,
-      hp: p.hp, maxHp: p.maxHp, dead: p.dead,
+      hp: p.hp, maxHp: p.maxHp, dead: p.dead, shieldRatio: p.shieldRatio || 0,
+      mp: p.mp, exp: p.exp, gold: p.gold,
     })),
     npcs: Array.from(state.npcs.values()).map((n: any) => ({
-      id: n.id, name: n.name, type: n.type, x: n.x, z: n.z, rotation: n.rotation,
+      id: n.id, name: n.name, type: n.type, x: n.x, z: n.z, rotation: n.rotation, anim: n.anim || 'idle',
     })),
     monsters: Array.from(state.monsters.values()).map((m: any) => ({
-      id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.maxHp,
-      x: m.x, z: m.z, rotation: m.rotation, dead: m.dead,
+      id: m.id, name: m.name, defId: m.defId, level: m.level, hp: m.hp, maxHp: m.maxHp,
+      x: m.x, z: m.z, rotation: m.rotation, dead: m.dead, anim: m.anim || 'idle',
+      training: !!m.training, isBoss: !!m.isBoss, element: m.element, displayScale: m.displayScale,
     })),
     drops: Array.from(state.drops.values()).map((d: any) => ({
       id: d.id, itemId: d.itemId, x: d.x, z: d.z,
@@ -64,6 +66,15 @@ export default function App() {
   const [dialog, setDialog] = useState<{ name: string; lines: string[] } | null>(null);
   const [connected, setConnected] = useState(false);
   const [renderError, setRenderError] = useState('');
+  const [cooldowns, setCooldowns] = useState<Record<string, number>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [quality, setQuality] = useState<'low' | 'medium' | 'high'>('high');
+  const [targetId, setTargetId] = useState<string | null>(null);
+  const [targetInfo, setTargetInfo] = useState<{ id: string; name: string; level: number; hp: number; maxHp: number; isBoss: boolean; training: boolean } | null>(null);
+  const cooldownsRef = useRef<Record<string, number>>({});
+  const targetIdRef = useRef<string | null>(null);
+  const selectedTargetIdRef = useRef<string | null>(null);
+  const castSkillRef = useRef<(slot: number) => void>(() => {});
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const roomRef = useRef<Room | null>(null);
   const sceneRef = useRef<GameScene | null>(null);
@@ -76,6 +87,35 @@ export default function App() {
   }, []);
 
   const getMinimap = useCallback(() => sceneRef.current?.getMinimapData() ?? null, []);
+
+  useEffect(() => {
+    if (!welcome) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 80);
+    return () => window.clearInterval(t);
+  }, [welcome]);
+
+  const updateTargetFromState = useCallback((state: any, id: string | null) => {
+    if (!id || !state?.monsters) {
+      setTargetInfo(null);
+      return;
+    }
+    const m = state.monsters.get(id);
+    if (!m || m.dead) {
+      setTargetInfo(null);
+      return;
+    }
+    setTargetInfo(prev => {
+      const next = {
+        id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.maxHp,
+        isBoss: !!m.isBoss, training: !!m.training,
+      };
+      if (prev && prev.id === next.id && prev.name === next.name && prev.level === next.level &&
+        prev.hp === next.hp && prev.maxHp === next.maxHp && prev.isBoss === next.isBoss && prev.training === next.training) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
 
   const refreshChars = useCallback(async () => {
     const data = await api<CharacterDTO[]>('/api/characters');
@@ -137,6 +177,12 @@ export default function App() {
     setHud({});
     setDialog(null);
     setConnected(false);
+    cooldownsRef.current = {};
+    setCooldowns({});
+    targetIdRef.current = null;
+    selectedTargetIdRef.current = null;
+    setTargetId(null);
+    setTargetInfo(null);
   }
 
   useEffect(() => {
@@ -187,13 +233,24 @@ export default function App() {
       room.onMessage(EV.SYSTEM, (text: string) => pushLog(typeof text === 'string' ? text : JSON.stringify(text)));
       room.onMessage(EV.GAIN, (data: any) => {
         pushLog(`+${data.exp} EXP, +${data.gold} oro`);
-        setHud(h => ({ ...h, exp: data.exp, gold: data.gold, level: data.level }));
+        setHud(h => ({ ...h, level: data.level }));
       });
       room.onMessage(EV.NPC_DIALOG, (data: { name: string; dialogue: string[] }) => {
         setDialog({ name: data.name, lines: data.dialogue });
         pushLog(`[${data.name}] ${data.dialogue[0] || ''}`);
       });
       room.onMessage(EV.CHAT, (data: any) => pushLog(`[${data.name}] ${data.text}`));
+      room.onMessage(EV.COMBAT_EVENT, (ev: CombatEvent) => {
+        sceneRef.current?.handleCombatEvent(ev);
+        if (ev.type === 'cast' && ev.skillId && (ev.sourceId === myIdRef.current || ev.sourceId === characterRef.current?.id)) {
+          const cd = ev.cooldownMs || 0;
+          if (cd > 0) {
+            const next = { ...cooldownsRef.current, [ev.skillId]: Date.now() + cd };
+            cooldownsRef.current = next;
+            setCooldowns(next);
+          }
+        }
+      });
       room.onMessage(EV.PLAYER_DIED, (data: any) => pushLog(`Has muerto ante ${data.killer}. -${data.lostGold} oro`));
       room.onMessage(EV.MAP_CHANGED, (data: any) => {
         pushLog(`Viajando a ${data.mapId}...`);
@@ -205,6 +262,7 @@ export default function App() {
         setConnected(true);
         const state = raw as any;
         applyHudFromState(state);
+        updateTargetFromState(state, selectedTargetIdRef.current || targetIdRef.current);
         sceneRef.current?.sync(buildSceneSnapshot(state));
       });
       room.send(MSG.READY, {});
@@ -227,6 +285,13 @@ export default function App() {
         },
         onInteract: portalId => roomRef.current?.send(MSG.ENTER_PORTAL, { portalId }),
         onNpcInteract: npcId => roomRef.current?.send(MSG.INTERACT_NPC, { npcId }),
+        onSkill: slot => castSkillRef.current(slot),
+        onTargetSelect: id => {
+          selectedTargetIdRef.current = id;
+          targetIdRef.current = id;
+          setTargetId(id);
+          updateTargetFromState(roomRef.current?.state, id);
+        },
         onFatalError: message => setRenderError(message),
       });
       scene.setMyId(welcome.character.id);
@@ -257,7 +322,30 @@ export default function App() {
       pushLog(msg);
       setRenderError(msg);
     }
-  }, [welcome, pushLog]);
+  }, [welcome, pushLog, updateTargetFromState]);
+
+  castSkillRef.current = (slot: number) => {
+    const room = roomRef.current;
+    if (!room || !welcome) return;
+    const cls = getClass(welcome.character.class);
+    const skill = cls.skills.slice(0, 4)[slot];
+    if (!skill) return;
+    if ((cooldownsRef.current[skill.id] || 0) > Date.now()) return;
+    room.send(MSG.CAST_SKILL, {
+      skillId: skill.id,
+      targetId: selectedTargetIdRef.current || targetIdRef.current || null,
+    });
+  };
+
+  const clearTargetSelection = () => {
+    selectedTargetIdRef.current = null;
+    targetIdRef.current = null;
+    setTargetId(null);
+    setTargetInfo(null);
+    sceneRef.current?.setSelectedTarget(null);
+  };
+
+  void targetId;
 
   if (!token) {
     return <div className="auth-screen">
@@ -328,11 +416,40 @@ export default function App() {
         <div className="conn"><span className={connected ? 'dot on' : 'dot'} /> {connected ? 'En línea' : 'Reconectando'}</div>
         <b>{mapInfo?.name}</b> · {mapInfo?.type === 'city' ? 'Zona segura' : 'Zona de combate'}
         <div>{Array.from((roomRef.current?.state?.players || new Map()).keys()).length} jugadores en sala</div>
-        <div className="hint">Clic: mover · WASD: caminar · Shift: correr</div>
+        <div className="hint">Clic: mover · WASD: caminar · Shift: correr · 1-4: skills · Tab: objetivo</div>
         <Minimap getData={getMinimap} />
+        <div className="view-controls">
+          <button data-testid="zoom-out" title="Alejar cámara" onClick={() => sceneRef.current?.zoomOut()}>−</button>
+          <button data-testid="zoom-in" title="Acercar cámara" onClick={() => sceneRef.current?.zoomIn()}>+</button>
+          <select
+            data-testid="quality-select"
+            aria-label="Calidad gráfica"
+            value={quality}
+            onChange={e => {
+              const q = e.target.value as 'low' | 'medium' | 'high';
+              setQuality(q);
+              sceneRef.current?.setQuality(q);
+            }}
+          >
+            <option value="low">Calidad baja</option>
+            <option value="medium">Calidad media</option>
+            <option value="high">Calidad alta</option>
+          </select>
+        </div>
         <button onClick={() => setShowBag(v => !v)}>Inventario ({inventory.length})</button>
       </div>
     </div>
+    {targetInfo && <div className={`panel target-frame ${targetInfo.isBoss ? 'boss' : ''}`} data-testid="target-frame">
+      <div className="target-head">
+        <b>{targetInfo.name}</b>
+        <span>Nv {targetInfo.level}{targetInfo.isBoss ? ' · JEFE' : targetInfo.training ? ' · Entreno' : ''}</span>
+        <button aria-label="Cerrar objetivo" onClick={clearTargetSelection}>×</button>
+      </div>
+      <div className="bar hp target-hp">
+        <div style={{ width: `${100 * Math.max(0, targetInfo.hp) / Math.max(1, targetInfo.maxHp)}%` }} />
+        <span>{Math.ceil(targetInfo.hp)} / {targetInfo.maxHp}</span>
+      </div>
+    </div>}
     {dialog && <div className="panel dialog">
       <div className="dialog-head"><b>{dialog.name}</b><button onClick={() => setDialog(null)}>×</button></div>
       {dialog.lines.map((line, i) => <p key={i}>{line}</p>)}
@@ -346,9 +463,36 @@ export default function App() {
       </div>)}
     </div>}
     <div className="hud-bottom">
-      <div className="panel skills">
-        {myClass.skills.map((s: any) => <button key={s.id} title={`${s.mpCost} MP · Nv ${s.unlockLevel}`} onClick={() => roomRef.current?.send(MSG.CAST_SKILL, { skillId: s.id, targetId: null })}>{s.name}</button>)}
-        <button onClick={() => { leaveRoom(); setSelected(null); }}>Salir</button>
+      <div className="panel skills" data-testid="skill-bar">
+        {myClass.skills.slice(0, 4).map((s, i) => {
+          const cdEnd = cooldowns[s.id] || 0;
+          const cdLeft = Math.max(0, cdEnd - nowMs);
+          const cdPct = cdLeft > 0 ? Math.min(100, (100 * cdLeft) / Math.max(1, s.cooldownMs)) : 0;
+          const noMp = (hud.mp ?? welcome.character.mp ?? 0) < s.mpCost;
+          const cls = ['skill-btn', cdLeft > 0 ? 'cooling' : '', noMp ? 'no-mp' : '', s.element === 'shield' ? 'shield-skill' : ''].filter(Boolean).join(' ');
+          return <button
+            key={s.id}
+            type="button"
+            data-testid={`skill-btn-${i}`}
+            data-skill-id={s.id}
+            data-cooldown-left={Math.round(cdLeft)}
+            className={cls}
+            title={`${s.name} (${i + 1}) · ${s.mpCost} MP · CD ${(s.cooldownMs / 1000).toFixed(1)}s · ${s.damageMultiplier}× daño\n${s.description || ''}`}
+            onClick={() => castSkillRef.current(i)}
+          >
+            <span className="skill-key">{i + 1}</span>
+            <span className="skill-icon" style={{ color: s.element === 'fire' ? '#ff8a3d' : s.element === 'lightning' ? '#6ee7ff' : s.element === 'shield' ? '#6ef2d2' : '#ffd884' }}>
+              <SkillIcon element={s.element} />
+            </span>
+            <span className="skill-name">{s.name}</span>
+            <span className="skill-cost">{s.mpCost} MP</span>
+            {cdLeft > 0 && <>
+              <span className="cd-mask" style={{ height: `${cdPct}%` }} />
+              <span className="cd-seconds">{(cdLeft / 1000).toFixed(1)}</span>
+            </>}
+          </button>;
+        })}
+        <button type="button" className="leave-btn" onClick={() => { leaveRoom(); setSelected(null); }}>Salir</button>
       </div>
       <div className="panel chat">
         <div className="log">{log.map((line, i) => <div key={i}>{line}</div>)}</div>
@@ -359,4 +503,26 @@ export default function App() {
       </div>
     </div>
   </div>;
+}
+
+function SkillIcon({ element }: { element: SkillElement }) {
+  if (element === 'fire') {
+    return <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">
+      <path d="M12.2 2c.7 4.2 5.8 6.4 5.8 12a6 6 0 0 1-12 0c0-3.4 1.9-5.6 3.4-6.8-.1 2.2.8 3.5 2 3.8-.4-3.2-.9-5.8.8-9z" />
+      <path d="M12 12.2c1.7 1.4 2.4 2.8 2.4 4.3a2.4 2.4 0 0 1-4.8 0c0-1.6.9-2.9 2.4-4.3z" fill="#fff4d6" />
+    </svg>;
+  }
+  if (element === 'lightning') {
+    return <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">
+      <path d="M14 1.5L3.5 14H11l-1.5 8.5L20.5 10H13l1-8.5z" />
+    </svg>;
+  }
+  if (element === 'shield') {
+    return <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">
+      <path d="M12 1.8l8.4 3.1v6.3c0 5.2-3.6 9.2-8.4 11.2-4.8-2-8.4-6-8.4-11.2V4.9L12 1.8zm0 2.5L5.5 6.7v4.5c0 4 2.6 7.3 6.5 9 3.9-1.7 6.5-5 6.5-9V6.7L12 4.3z" />
+    </svg>;
+  }
+  return <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">
+    <path d="M19.6 2.4l2 2-10.8 10.8-2-2L19.6 2.4zM7.5 12.5l4 4-2 2-4-4 2-2zM3 19l2.5-2.5 2 2L5 21H3v-2z" />
+  </svg>;
 }

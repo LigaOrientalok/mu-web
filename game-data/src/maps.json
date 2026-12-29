@@ -14,6 +14,12 @@
       { "id": "portal_vega_norte", "name": "Puerta Norte · Vega de Ceniza", "x": 0, "z": -30, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 },
       { "id": "portal_vega_este", "name": "Puerta Este · Vega de Ceniza", "x": 30, "z": 0, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 },
       { "id": "portal_vega_oeste", "name": "Puerta Oeste · Vega de Ceniza", "x": -30, "z": 0, "radius": 2.4, "targetMap": "vega_ceniza", "targetX": 0, "targetZ": -20 }
+    ],
+    "extraSpawns": [
+      { "defId": "goblin_saqueador", "x": -6.5, "z": 12.0, "training": true },
+      { "defId": "lobo_sombra", "x": -2.5, "z": 13.0, "training": true },
+      { "defId": "golem_musgo", "x": 2.0, "z": 13.5, "training": true },
+      { "defId": "rey_umbral", "x": 7.5, "z": 12.0, "training": true }
     ]
   },
   {

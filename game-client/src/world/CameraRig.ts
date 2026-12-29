@@ -2,9 +2,9 @@ import { ArcRotateCamera, Scene, Vector3 } from '@babylonjs/core';
 
 export class CameraRig {
   readonly camera: ArcRotateCamera;
-  private orthoSize = 22;
-  private minSize = 13;
-  private maxSize = 32;
+  private orthoSize = 13.5;
+  private minSize = 6.5;
+  private maxSize = 30;
   private aspect = 1;
   private wheelHandler: (e: WheelEvent) => void;
 
@@ -15,8 +15,7 @@ export class CameraRig {
     this.resize(canvas);
     this.wheelHandler = (e: WheelEvent) => {
       e.preventDefault();
-      this.orthoSize = Math.max(this.minSize, Math.min(this.maxSize, this.orthoSize + Math.sign(e.deltaY) * 1.6));
-      this.applyOrtho();
+      this.zoomBy(Math.sign(e.deltaY) * 1.4);
     };
     canvas.addEventListener('wheel', this.wheelHandler, { passive: false });
   }
@@ -24,6 +23,15 @@ export class CameraRig {
   resize(canvas: HTMLCanvasElement) {
     this.aspect = Math.max(0.5, canvas.clientWidth / Math.max(1, canvas.clientHeight));
     this.applyOrtho();
+  }
+
+  zoomBy(delta: number) {
+    this.orthoSize = Math.max(this.minSize, Math.min(this.maxSize, this.orthoSize + delta));
+    this.applyOrtho();
+  }
+
+  getOrthoSize(): number {
+    return this.orthoSize;
   }
 
   private applyOrtho() {

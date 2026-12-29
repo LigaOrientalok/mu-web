@@ -13,6 +13,11 @@ export const attributeSchema = z.object({
 export type Attributes = z.infer<typeof attributeSchema>;
 export type AttributeKey = keyof Attributes;
 
+export const SKILL_ELEMENTS = ['physical', 'fire', 'lightning', 'shield', 'poison', 'dark', 'ice'] as const;
+export type SkillElement = (typeof SKILL_ELEMENTS)[number];
+export const SKILL_DELIVERIES = ['melee', 'projectile', 'aoe', 'self'] as const;
+export type SkillDelivery = (typeof SKILL_DELIVERIES)[number];
+
 export const skillDefSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -22,6 +27,14 @@ export const skillDefSchema = z.object({
   damageMultiplier: z.number().positive(),
   aoeRadius: z.number().positive().optional(),
   unlockLevel: z.number().int().min(1).max(MAX_LEVEL).default(1),
+  element: z.enum(SKILL_ELEMENTS).default('physical'),
+  delivery: z.enum(SKILL_DELIVERIES).default('melee'),
+  anim: z.string().default('attack'),
+  impactDelayMs: z.number().int().min(0).default(350),
+  leadMs: z.number().int().min(0).default(0),
+  shieldDurationMs: z.number().int().min(0).default(0),
+  shieldMitigation: z.number().min(0).max(0.95).default(0),
+  description: z.string().default(''),
 });
 export type SkillDef = z.infer<typeof skillDefSchema>;
 
@@ -89,6 +102,21 @@ export const monsterDefSchema = z.object({
   color: z.string().min(4),
   spawn: z.array(z.object({ x: z.number(), z: z.number() })).min(1),
   drops: z.array(z.object({ itemId: z.string(), chance: z.number().min(0).max(1) })),
+  modelKey: z.string().default(''),
+  displayScale: z.number().positive().default(1),
+  element: z.enum(SKILL_ELEMENTS).default('physical'),
+  attackKind: z.enum(['melee', 'projectile']).default('melee'),
+  attackAnim: z.string().default('attack'),
+  isBoss: z.boolean().default(false),
+  bossAoe: z.object({
+    name: z.string().min(1),
+    cooldownMs: z.number().int().positive(),
+    radius: z.number().positive(),
+    windupMs: z.number().int().positive(),
+    multiplier: z.number().positive(),
+    range: z.number().positive(),
+    anim: z.string().default('skill'),
+  }).optional(),
 });
 export type MonsterDef = z.infer<typeof monsterDefSchema>;
 
@@ -172,6 +200,12 @@ export const mapDefSchema = z.object({
   obstacles: z.array(obstacleDefSchema).default([]),
   npcs: z.array(npcDefSchema).default([]),
   layout: cityLayoutSchema.optional(),
+  extraSpawns: z.array(z.object({
+    defId: z.string().min(1),
+    x: z.number(),
+    z: z.number(),
+    training: z.boolean().default(false),
+  })).default([]),
 });
 export type MapDef = z.infer<typeof mapDefSchema>;
 

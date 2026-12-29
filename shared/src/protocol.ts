@@ -25,6 +25,7 @@ export const EV = {
   PLAYER_DIED: 'player_died',
   INVENTORY: 'inventory',
   NPC_DIALOG: 'npc_dialog',
+  COMBAT_EVENT: 'combat_event',
 } as const;
 
 export const moveSchema = z.object({
@@ -34,7 +35,12 @@ export const moveSchema = z.object({
 });
 export const targetSchema = z.object({ targetId: z.string().nullable() });
 export const attackSchema = z.object({ targetId: z.string() });
-export const castSkillSchema = z.object({ skillId: z.string(), targetId: z.string().nullable() });
+export const castSkillSchema = z.object({
+  skillId: z.string(),
+  targetId: z.string().nullable().optional(),
+  targetX: z.number().finite().optional(),
+  targetZ: z.number().finite().optional(),
+});
 export const pickupSchema = z.object({ dropId: z.string() });
 export const useItemSchema = z.object({ itemId: z.string() });
 export const enterPortalSchema = z.object({ portalId: z.string() });
@@ -71,4 +77,56 @@ export interface GainEvent {
 
 export interface InventoryEvent {
   items: InventoryItemDTO[];
+}
+
+export type CombatElement = 'physical' | 'fire' | 'lightning' | 'shield' | 'poison' | 'dark' | 'ice';
+export type CombatDelivery = 'melee' | 'projectile' | 'aoe' | 'self';
+export type CombatEventType =
+  | 'cast'
+  | 'basic_attack'
+  | 'impact'
+  | 'monster_attack'
+  | 'boss_telegraph'
+  | 'death'
+  | 'respawn';
+
+export interface CombatHit {
+  targetKind: 'monster' | 'player';
+  targetId: string;
+  name: string;
+  x: number;
+  z: number;
+  damage: number;
+  crit: boolean;
+  killed: boolean;
+  shielded: boolean;
+  hpAfter: number;
+  maxHp: number;
+}
+
+export interface CombatEvent {
+  id: string;
+  type: CombatEventType;
+  at: number;
+  sourceId: string;
+  sourceKind: 'player' | 'monster' | 'npc';
+  sourceName: string;
+  skillId?: string;
+  castId?: string;
+  name: string;
+  element: CombatElement;
+  anim: string;
+  delivery: CombatDelivery;
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  radius: number;
+  impactDelayMs: number;
+  leadMs?: number;
+  shieldDurationMs?: number;
+  shieldMitigation?: number;
+  cooldownMs?: number;
+  training?: boolean;
+  hits: CombatHit[];
 }

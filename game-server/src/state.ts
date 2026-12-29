@@ -23,6 +23,7 @@ export class PlayerState extends Schema {
   @type('string') anim = 'idle';
   @type('boolean') moving = false;
   @type('boolean') dead = false;
+  @type('float32') shieldRatio = 0;
 }
 
 export class NpcState extends Schema {
@@ -32,6 +33,7 @@ export class NpcState extends Schema {
   @type('float32') x = 0;
   @type('float32') z = 0;
   @type('float32') rotation = 0;
+  @type('string') anim = 'idle';
 }
 
 export class MonsterState extends Schema {
@@ -47,6 +49,11 @@ export class MonsterState extends Schema {
   @type('float32') homeZ = 0;
   @type('float32') rotation = 0;
   @type('boolean') dead = false;
+  @type('string') anim = 'idle';
+  @type('boolean') training = false;
+  @type('boolean') isBoss = false;
+  @type('string') element = 'physical';
+  @type('float32') displayScale = 1;
 }
 
 export class DropState extends Schema {

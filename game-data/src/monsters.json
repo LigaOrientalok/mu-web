@@ -1,5 +1,36 @@
 [
   {
+    "id": "goblin_saqueador",
+    "name": "Goblin Saqueador",
+    "mapId": "vega_ceniza",
+    "level": 1,
+    "hp": 42,
+    "damage": [3, 6],
+    "defense": 1,
+    "exp": 18,
+    "gold": [5, 14],
+    "moveSpeed": 3.6,
+    "aggroRadius": 8,
+    "attackRange": 1.7,
+    "attackIntervalMs": 1300,
+    "respawnMs": 8000,
+    "radius": 0.55,
+    "color": "#5c8a43",
+    "spawn": [
+      { "x": -8, "z": -20 }, { "x": 8, "z": -20 }, { "x": -14, "z": -25 }, { "x": 14, "z": -25 },
+      { "x": -4, "z": -13 }, { "x": 5, "z": -13 }, { "x": -18, "z": -12 }, { "x": 18, "z": -12 },
+      { "x": -10, "z": -3 }, { "x": 10, "z": -3 }
+    ],
+    "drops": [
+      { "itemId": "pocion_vida", "chance": 0.22 }
+    ],
+    "modelKey": "goblin",
+    "displayScale": 0.78,
+    "element": "poison",
+    "attackKind": "melee",
+    "attackAnim": "attack"
+  },
+  {
     "id": "lobo_sombra",
     "name": "Lobo de Sombra",
     "mapId": "vega_ceniza",
@@ -20,7 +51,43 @@
     "drops": [
       { "itemId": "pocion_vida", "chance": 0.25 },
       { "itemId": "arco_ramas", "chance": 0.04 }
-    ]
+    ],
+    "modelKey": "lobo_sombra",
+    "displayScale": 1.18,
+    "element": "dark",
+    "attackKind": "melee",
+    "attackAnim": "attack"
+  },
+  {
+    "id": "guerrero_esqueleto",
+    "name": "Guerrero Esqueleto",
+    "mapId": "vega_ceniza",
+    "level": 4,
+    "hp": 95,
+    "damage": [7, 12],
+    "defense": 5,
+    "exp": 58,
+    "gold": [16, 38],
+    "moveSpeed": 3.5,
+    "aggroRadius": 9,
+    "attackRange": 1.9,
+    "attackIntervalMs": 1500,
+    "respawnMs": 10000,
+    "radius": 0.62,
+    "color": "#b8c0c8",
+    "spawn": [
+      { "x": -20, "z": -2 }, { "x": 20, "z": -2 }, { "x": -8, "z": 2 }, { "x": 8, "z": 2 },
+      { "x": -30, "z": 4 }, { "x": 30, "z": 4 }, { "x": 0, "z": 16 }, { "x": -12, "z": 24 }, { "x": 12, "z": 24 }
+    ],
+    "drops": [
+      { "itemId": "pocion_vida", "chance": 0.25 },
+      { "itemId": "espada_heno", "chance": 0.04 }
+    ],
+    "modelKey": "skeleton_warrior",
+    "displayScale": 1.06,
+    "element": "dark",
+    "attackKind": "melee",
+    "attackAnim": "attack"
   },
   {
     "id": "golem_musgo",
@@ -34,10 +101,10 @@
     "gold": [20, 48],
     "moveSpeed": 2.5,
     "aggroRadius": 8,
-    "attackRange": 2.1,
+    "attackRange": 2.4,
     "attackIntervalMs": 1700,
     "respawnMs": 11000,
-    "radius": 1.1,
+    "radius": 1.25,
     "color": "#5e7d58",
     "spawn": [{ "x": -22, "z": 6 }, { "x": -16, "z": 14 }, { "x": 20, "z": 10 }, { "x": 8, "z": 20 }],
     "drops": [
@@ -46,7 +113,12 @@
       { "itemId": "espada_heno", "chance": 0.07 },
       { "itemId": "coraza_bronce", "chance": 0.05 },
       { "itemId": "yelmo_vigia", "chance": 0.02 }
-    ]
+    ],
+    "modelKey": "golem",
+    "displayScale": 2.05,
+    "element": "poison",
+    "attackKind": "melee",
+    "attackAnim": "attack"
   },
   {
     "id": "centinela_runico",
@@ -59,17 +131,93 @@
     "exp": 180,
     "gold": [50, 110],
     "moveSpeed": 2.9,
-    "aggroRadius": 10,
-    "attackRange": 2.4,
-    "attackIntervalMs": 1900,
+    "aggroRadius": 12,
+    "attackRange": 9,
+    "attackIntervalMs": 2000,
     "respawnMs": 16000,
-    "radius": 1.2,
+    "radius": 0.95,
     "color": "#4f78a8",
     "spawn": [{ "x": -26, "z": -18 }, { "x": 26, "z": -18 }, { "x": 0, "z": 26 }],
     "drops": [
       { "itemId": "pocion_mana", "chance": 0.4 },
       { "itemId": "botas_sendero", "chance": 0.06 },
       { "itemId": "hoja_aurora", "chance": 0.01 }
-    ]
+    ],
+    "modelKey": "centinela",
+    "displayScale": 1.28,
+    "element": "lightning",
+    "attackKind": "projectile",
+    "attackAnim": "skill"
+  },
+  {
+    "id": "demonio_ceniza",
+    "name": "Demonio de Ceniza",
+    "mapId": "vega_ceniza",
+    "level": 12,
+    "hp": 380,
+    "damage": [16, 28],
+    "defense": 11,
+    "exp": 240,
+    "gold": [60, 130],
+    "moveSpeed": 3.4,
+    "aggroRadius": 12,
+    "attackRange": 9,
+    "attackIntervalMs": 2100,
+    "respawnMs": 20000,
+    "radius": 1.1,
+    "color": "#b3422e",
+    "spawn": [
+      { "x": -34, "z": -14 }, { "x": 34, "z": -14 }, { "x": -34, "z": 18 }, { "x": 34, "z": 18 },
+      { "x": -20, "z": 32 }, { "x": 20, "z": 32 }, { "x": 0, "z": 36 }
+    ],
+    "drops": [
+      { "itemId": "pocion_vida", "chance": 0.45 },
+      { "itemId": "pocion_mana", "chance": 0.35 },
+      { "itemId": "hoja_aurora", "chance": 0.03 }
+    ],
+    "modelKey": "demonio",
+    "displayScale": 1.85,
+    "element": "fire",
+    "attackKind": "projectile",
+    "attackAnim": "cast"
+  },
+  {
+    "id": "rey_umbral",
+    "name": "Rey del Umbral",
+    "mapId": "vega_ceniza",
+    "level": 20,
+    "hp": 2600,
+    "damage": [26, 42],
+    "defense": 18,
+    "exp": 1800,
+    "gold": [400, 700],
+    "moveSpeed": 3.2,
+    "aggroRadius": 15,
+    "attackRange": 4.5,
+    "attackIntervalMs": 1900,
+    "respawnMs": 45000,
+    "radius": 1.9,
+    "color": "#b3143b",
+    "spawn": [{ "x": 0, "z": 8 }],
+    "drops": [
+      { "itemId": "hoja_aurora", "chance": 0.25 },
+      { "itemId": "coraza_bronce", "chance": 0.35 },
+      { "itemId": "yelmo_vigia", "chance": 0.3 }
+    ],
+    "modelKey": "boss_umbral",
+    "displayScale": 2.35,
+    "element": "dark",
+    "attackKind": "melee",
+    "attackAnim": "attack",
+    "isBoss": true,
+    "bossAoe": {
+      "name": "Cataclismo del Umbral",
+      "cooldownMs": 7500,
+      "radius": 6.5,
+      "windupMs": 1900,
+      "multiplier": 1.8,
+      "range": 14,
+      "anim": "skill"
+    }
   }
 ]

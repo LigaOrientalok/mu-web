@@ -16,9 +16,31 @@
     "attackRange": 2.3,
     "attackIntervalMs": 900,
     "skills": [
-      { "id": "tajo", "name": "Tajo", "mpCost": 0, "cooldownMs": 0, "range": 2.3, "damageMultiplier": 1, "unlockLevel": 1 },
-      { "id": "arco_cortante", "name": "Arco Cortante", "mpCost": 14, "cooldownMs": 3500, "range": 2.8, "damageMultiplier": 1.7, "aoeRadius": 3.2, "unlockLevel": 1 },
-      { "id": "embestida", "name": "Embestida", "mpCost": 24, "cooldownMs": 7000, "range": 3.0, "damageMultiplier": 2.3, "unlockLevel": 10 }
+      {
+        "id": "golpe_poderoso", "name": "Golpe Poderoso",
+        "description": "Corte físico devastador en área alrededor del frente.",
+        "mpCost": 12, "cooldownMs": 2200, "range": 4.5, "damageMultiplier": 1.85, "aoeRadius": 3.2,
+        "unlockLevel": 1, "element": "physical", "delivery": "melee", "anim": "attack2", "impactDelayMs": 320, "leadMs": 120
+      },
+      {
+        "id": "hoja_fuego", "name": "Hoja Ígnea",
+        "description": "Lanza una ola de fuego que explota al impactar.",
+        "mpCost": 22, "cooldownMs": 4200, "range": 12, "damageMultiplier": 2.1, "aoeRadius": 3.4,
+        "unlockLevel": 1, "element": "fire", "delivery": "projectile", "anim": "skill", "impactDelayMs": 980, "leadMs": 340
+      },
+      {
+        "id": "rayo_celeste", "name": "Rayo Celeste",
+        "description": "Invoca un rayo sagrado que cae sobre el objetivo.",
+        "mpCost": 24, "cooldownMs": 4800, "range": 13, "damageMultiplier": 2.2, "aoeRadius": 3.2,
+        "unlockLevel": 1, "element": "lightning", "delivery": "projectile", "anim": "cast", "impactDelayMs": 1080, "leadMs": 360
+      },
+      {
+        "id": "escudo_acero", "name": "Escudo de Acero",
+        "description": "Escudo protector que mitiga un 60% del daño durante 8 s.",
+        "mpCost": 18, "cooldownMs": 9000, "range": 1, "damageMultiplier": 1,
+        "unlockLevel": 1, "element": "shield", "delivery": "self", "anim": "shield", "impactDelayMs": 200,
+        "shieldDurationMs": 8000, "shieldMitigation": 0.6
+      }
     ]
   },
   {
@@ -38,9 +60,31 @@
     "attackRange": 11,
     "attackIntervalMs": 1000,
     "skills": [
-      { "id": "descarga", "name": "Descarga", "mpCost": 5, "cooldownMs": 200, "range": 11, "damageMultiplier": 1.15, "unlockLevel": 1 },
-      { "id": "nova_arcana", "name": "Nova Arcana", "mpCost": 26, "cooldownMs": 4200, "range": 10, "damageMultiplier": 1.9, "aoeRadius": 4.2, "unlockLevel": 1 },
-      { "id": "torrente", "name": "Torrente", "mpCost": 40, "cooldownMs": 8000, "range": 12, "damageMultiplier": 2.6, "aoeRadius": 5.0, "unlockLevel": 10 }
+      {
+        "id": "impacto_runico", "name": "Impacto Rúnico",
+        "description": "Onda de fuerza física alrededor del arcanista.",
+        "mpCost": 14, "cooldownMs": 2200, "range": 5, "damageMultiplier": 1.75, "aoeRadius": 3.5,
+        "unlockLevel": 1, "element": "physical", "delivery": "melee", "anim": "attack", "impactDelayMs": 340, "leadMs": 120
+      },
+      {
+        "id": "bola_fuego", "name": "Bola de Fuego",
+        "description": "Proyectil ígneo explosivo de gran radio.",
+        "mpCost": 30, "cooldownMs": 4500, "range": 17, "damageMultiplier": 2.35, "aoeRadius": 4.2,
+        "unlockLevel": 1, "element": "fire", "delivery": "projectile", "anim": "skill", "impactDelayMs": 1000, "leadMs": 280
+      },
+      {
+        "id": "lanza_rayos", "name": "Lanza de Rayos",
+        "description": "Lanza un relámpago concentrado a larga distancia.",
+        "mpCost": 32, "cooldownMs": 4600, "range": 18, "damageMultiplier": 2.4, "aoeRadius": 3.4,
+        "unlockLevel": 1, "element": "lightning", "delivery": "projectile", "anim": "cast", "impactDelayMs": 1100, "leadMs": 380
+      },
+      {
+        "id": "barrera_arcana", "name": "Barrera Arcana",
+        "description": "Burbuja arcana que mitiga un 55% del daño durante 7,5 s.",
+        "mpCost": 26, "cooldownMs": 8500, "range": 1, "damageMultiplier": 1,
+        "unlockLevel": 1, "element": "shield", "delivery": "self", "anim": "shield", "impactDelayMs": 200,
+        "shieldDurationMs": 7500, "shieldMitigation": 0.55
+      }
     ]
   },
   {
@@ -60,9 +104,31 @@
     "attackRange": 13,
     "attackIntervalMs": 720,
     "skills": [
-      { "id": "flecha", "name": "Flecha", "mpCost": 3, "cooldownMs": 0, "range": 13, "damageMultiplier": 1, "unlockLevel": 1 },
-      { "id": "lluvia", "name": "Lluvia de Flechas", "mpCost": 20, "cooldownMs": 3600, "range": 12, "damageMultiplier": 1.6, "aoeRadius": 4.0, "unlockLevel": 1 },
-      { "id": "punto_ceco", "name": "Punto Ciego", "mpCost": 30, "cooldownMs": 6500, "range": 14, "damageMultiplier": 2.4, "unlockLevel": 10 }
+      {
+        "id": "flecha_perforante", "name": "Flecha Perforante",
+        "description": "Disparo físico veloz que impacta con fuerza.",
+        "mpCost": 12, "cooldownMs": 2000, "range": 16, "damageMultiplier": 1.75, "aoeRadius": 2.2,
+        "unlockLevel": 1, "element": "physical", "delivery": "projectile", "anim": "attack2", "impactDelayMs": 620, "leadMs": 120
+      },
+      {
+        "id": "flecha_fuego", "name": "Flecha de Fuego",
+        "description": "Flecha incendiaria que estalla en el punto de impacto.",
+        "mpCost": 22, "cooldownMs": 4000, "range": 17, "damageMultiplier": 2.0, "aoeRadius": 3.6,
+        "unlockLevel": 1, "element": "fire", "delivery": "projectile", "anim": "skill", "impactDelayMs": 880, "leadMs": 240
+      },
+      {
+        "id": "jabalina_rayo", "name": "Jabalina de Rayo",
+        "description": "Lanza electrificada que descarga electricidad en cadena.",
+        "mpCost": 26, "cooldownMs": 4400, "range": 18, "damageMultiplier": 2.3, "aoeRadius": 3.2,
+        "unlockLevel": 1, "element": "lightning", "delivery": "projectile", "anim": "skill", "impactDelayMs": 820, "leadMs": 200
+      },
+      {
+        "id": "velo_protector", "name": "Velo Protector",
+        "description": "Velo protector que mitiga un 55% del daño durante 7 s.",
+        "mpCost": 20, "cooldownMs": 8500, "range": 1, "damageMultiplier": 1,
+        "unlockLevel": 1, "element": "shield", "delivery": "self", "anim": "shield", "impactDelayMs": 200,
+        "shieldDurationMs": 7000, "shieldMitigation": 0.55
+      }
     ]
   },
   {
@@ -82,8 +148,31 @@
     "attackRange": 8,
     "attackIntervalMs": 780,
     "skills": [
-      { "id": "corte_umbral", "name": "Corte del Umbral", "mpCost": 6, "cooldownMs": 0, "range": 8, "damageMultiplier": 1.2, "unlockLevel": 150 },
-      { "id": "eclipse", "name": "Eclipse", "mpCost": 32, "cooldownMs": 4000, "range": 9, "damageMultiplier": 2.1, "aoeRadius": 4.5, "unlockLevel": 150 }
+      {
+        "id": "corte_umbral", "name": "Corte del Umbral",
+        "description": "Onda física del umbral que atraviesa a los enemigos.",
+        "mpCost": 14, "cooldownMs": 2200, "range": 13, "damageMultiplier": 1.8, "aoeRadius": 3.0,
+        "unlockLevel": 1, "element": "physical", "delivery": "projectile", "anim": "attack2", "impactDelayMs": 700, "leadMs": 140
+      },
+      {
+        "id": "erupcion_ceniza", "name": "Erupción de Ceniza",
+        "description": "Erupción de fuego en el punto señalado tras una breve carga.",
+        "mpCost": 30, "cooldownMs": 5200, "range": 14, "damageMultiplier": 2.5, "aoeRadius": 4.4,
+        "unlockLevel": 1, "element": "fire", "delivery": "aoe", "anim": "cast", "impactDelayMs": 1050, "leadMs": 0
+      },
+      {
+        "id": "tormenta_umbral", "name": "Tormenta del Umbral",
+        "description": "Tormenta de relámpagos sobre el área objetivo.",
+        "mpCost": 34, "cooldownMs": 5600, "range": 15, "damageMultiplier": 2.6, "aoeRadius": 4.6,
+        "unlockLevel": 1, "element": "lightning", "delivery": "aoe", "anim": "skill", "impactDelayMs": 1100, "leadMs": 0
+      },
+      {
+        "id": "aegis_umbral", "name": "Égida del Umbral",
+        "description": "Barrera del umbral que mitiga un 60% del daño durante 8 s.",
+        "mpCost": 26, "cooldownMs": 9000, "range": 1, "damageMultiplier": 1,
+        "unlockLevel": 1, "element": "shield", "delivery": "self", "anim": "shield", "impactDelayMs": 200,
+        "shieldDurationMs": 8000, "shieldMitigation": 0.6
+      }
     ],
     "hybridUnlockLevel": 150
   }

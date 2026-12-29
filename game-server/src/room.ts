@@ -6,7 +6,8 @@ import {
   allocateStatSchema, attackSchema, castSkillSchema, chatSchema, enterPortalSchema,
   moveSchema, npcInteractSchema, pickupSchema, targetSchema, useItemSchema,
   computeDamage, computeDerivedStats, distance2D, expForLevel,
-  findPath, isWalkable, moveWithCollisions, validateSpawn,
+  findPath, isWalkable, moveWithCollisions, validateSpawn, clampPosition,
+  type CombatEvent, type CombatHit, type SkillDelivery, type SkillElement,
   type GameConfig, type ItemDef, type MonsterDef, type Point2D,
 } from '@aetheria/shared';
 import type { CharacterSnapshot, Coordination, Repositories } from '@aetheria/database';
@@ -14,11 +15,20 @@ import { verifyToken } from './auth.js';
 import { WorldState, PlayerState, MonsterState, DropState, PortalState, NpcState } from './state.js';
 import type { CharacterWithItems, ItemInstance } from '@aetheria/database';
 
+const CORPSE_DURATION_MS = 2400;
+
 interface MonsterRuntime {
   state: MonsterState;
   def: MonsterDef;
   respawnAt: number;
   lastAttackAt: number;
+  deadAt: number;
+  removedFromState: boolean;
+  nextBossAoeAt: number;
+  bossWindupUntil: number;
+  aggroTargetId: string;
+  aggroUntil: number;
+  swingToggle: boolean;
 }
 
 interface DropRuntime {
@@ -39,7 +49,37 @@ interface PlayerRuntime {
   skillCooldowns: Map<string, number>;
   respawnAt: number;
   lastSaveAt: number;
+  saveChain: Promise<void>;
   lastChatAt: number;
+  shieldUntil: number;
+  shieldDurationMs: number;
+  shieldMitigation: number;
+  attackToggle: boolean;
+}
+
+interface PendingImpact {
+  id: string;
+  castId: string;
+  executeAt: number;
+  sourceKind: 'player' | 'monster';
+  casterSessionId?: string;
+  sourceMonsterId?: string;
+  sourceId: string;
+  sourceName: string;
+  skillId?: string;
+  name: string;
+  element: SkillElement;
+  anim: string;
+  delivery: SkillDelivery;
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  radius: number;
+  range: number;
+  impactDelayMs: number;
+  damageMultiplier: number;
+  training?: boolean;
 }
 
 export interface WorldRoomOptions {
@@ -62,6 +102,9 @@ export class WorldRoom extends Room<WorldState> {
   private players = new Map<string, PlayerRuntime>();
   private monsters = new Map<string, MonsterRuntime>();
   private drops = new Map<string, DropRuntime>();
+  private pendingImpacts: PendingImpact[] = [];
+  private npcTalkUntil = new Map<string, number>();
+  private eventSeq = 0;
   private rng: () => number = Math.random;
   private lastInstanceHeartbeat = 0;
   private lastAutoSave = 0;
@@ -102,8 +145,14 @@ export class WorldRoom extends Room<WorldState> {
 
     for (const def of this.config.monsters.filter(m => m.mapId === this.map.id)) {
       for (const pos of def.spawn) {
-        this.spawnMonster(def, pos.x, pos.z);
+        this.spawnMonster(def, pos.x, pos.z, false);
       }
+    }
+
+    for (const extra of this.map.extraSpawns) {
+      const def = this.config.monsters.find(m => m.id === extra.defId) || getMonster(extra.defId);
+      if (!def) continue;
+      this.spawnMonster(def, extra.x, extra.z, extra.training);
     }
 
     this.onMessage(MSG.READY, client => {
@@ -143,6 +192,12 @@ export class WorldRoom extends Room<WorldState> {
       }
       rt.lastNpcInteractAt = now;
       rt.state.rotation = Math.atan2(def.z - rt.state.z, def.x - rt.state.x);
+      const npcState = this.state.npcs.get(def.id);
+      if (npcState) {
+        npcState.anim = 'talk';
+        npcState.rotation = Math.atan2(rt.state.z - def.z, rt.state.x - def.x);
+        this.npcTalkUntil.set(def.id, now + 3600);
+      }
       rt.path = [];
       rt.destX = rt.destZ = null;
       rt.client.send(EV.NPC_DIALOG, {
@@ -155,14 +210,16 @@ export class WorldRoom extends Room<WorldState> {
       const parsed = targetSchema.safeParse(raw);
       if (!rt || !parsed.success) return;
       const id = parsed.data.targetId;
-      rt.state.targetId = id && this.state.monsters.has(id) ? id : '';
+      const m = id ? this.monsters.get(id) : undefined;
+      rt.state.targetId = m && !m.state.dead ? id! : '';
     });
 
     this.onMessage(MSG.ATTACK, (client, raw) => {
       const rt = this.players.get(client.sessionId);
       const parsed = attackSchema.safeParse(raw);
       if (!rt || !parsed.success || rt.state.dead) return;
-      rt.state.targetId = parsed.data.targetId;
+      const m = this.monsters.get(parsed.data.targetId);
+      if (m && !m.state.dead) rt.state.targetId = m.state.id;
       this.performPlayerAttack(rt, parsed.data.targetId);
     });
 
@@ -170,7 +227,7 @@ export class WorldRoom extends Room<WorldState> {
       const rt = this.players.get(client.sessionId);
       const parsed = castSkillSchema.safeParse(raw);
       if (!rt || !parsed.success || rt.state.dead) return;
-      this.performSkill(rt, parsed.data.skillId, parsed.data.targetId);
+      this.performSkill(rt, parsed.data.skillId, parsed.data.targetId ?? null, parsed.data.targetX, parsed.data.targetZ);
     });
 
     this.onMessage(MSG.PICKUP, (client, raw) => {
@@ -203,7 +260,7 @@ export class WorldRoom extends Room<WorldState> {
       rt.char.attributes[stat]++;
       rt.char.statPoints--;
       this.refreshStats(rt);
-      this.saveRuntime(rt);
+      void this.saveRuntime(rt);
     });
 
     this.onMessage(MSG.CHAT, async (client, raw) => {
@@ -292,8 +349,17 @@ export class WorldRoom extends Room<WorldState> {
       skillCooldowns: new Map(),
       respawnAt: 0,
       lastSaveAt: Date.now(),
+      saveChain: Promise.resolve(),
       lastChatAt: 0,
+      shieldUntil: 0,
+      shieldDurationMs: 0,
+      shieldMitigation: 0,
+      attackToggle: false,
     };
+    state.anim = 'idle';
+    state.moving = false;
+    state.dead = false;
+    state.hp = Math.max(1, state.hp);
     this.players.set(client.sessionId, runtime);
     this.state.players.set(char.id, state);
     await this.coordination.setPresence(char.id, this.roomId, 120);
@@ -348,9 +414,20 @@ export class WorldRoom extends Room<WorldState> {
   }
 
   async onDispose() {
+    this.pendingImpacts = [];
+    this.npcTalkUntil.clear();
     for (const rt of this.players.values()) await this.saveRuntime(rt);
     this.players.clear();
     this.repos.instances.upsert(this.roomId, this.map.id, this.nodeId, 0, this.maxClients);
+  }
+
+  private nextEventId(prefix: string) {
+    this.eventSeq += 1;
+    return `${prefix}_${Date.now().toString(36)}_${this.eventSeq.toString(36)}`;
+  }
+
+  private emitCombat(ev: CombatEvent) {
+    this.broadcast(EV.COMBAT_EVENT, ev);
   }
 
   private tick(dt: number) {
@@ -359,8 +436,15 @@ export class WorldRoom extends Room<WorldState> {
 
     for (const rt of this.players.values()) {
       if (rt.state.dead) {
+        rt.state.shieldRatio = 0;
         if (now >= rt.respawnAt) this.respawnPlayer(rt);
         continue;
+      }
+      if (now < rt.shieldUntil && rt.shieldDurationMs > 0) {
+        rt.state.shieldRatio = Math.max(0.01, Math.min(1, (rt.shieldUntil - now) / 1500));
+      } else if (rt.state.shieldRatio !== 0) {
+        rt.state.shieldRatio = 0;
+        rt.shieldMitigation = 0;
       }
       this.tickPlayerMovement(rt, dt);
       this.tickPlayerCombat(rt, now);
@@ -369,6 +453,16 @@ export class WorldRoom extends Room<WorldState> {
       rt.state.hp = Math.min(s.maxHp, rt.state.hp + s.maxHp * 0.004 * dt);
       rt.state.mp = Math.min(s.maxMp, rt.state.mp + s.maxMp * 0.008 * dt);
     }
+
+    for (const [npcId, until] of this.npcTalkUntil) {
+      if (now >= until) {
+        const npcState = this.state.npcs.get(npcId);
+        if (npcState) npcState.anim = 'idle';
+        this.npcTalkUntil.delete(npcId);
+      }
+    }
+
+    this.tickPendingImpacts(now);
 
     for (const m of this.monsters.values()) {
       this.tickMonster(m, dt, now);
@@ -383,7 +477,7 @@ export class WorldRoom extends Room<WorldState> {
 
     if (now - this.lastAutoSave >= 10000) {
       this.lastAutoSave = now;
-      for (const rt of this.players.values()) this.saveRuntime(rt);
+      for (const rt of this.players.values()) void this.saveRuntime(rt);
     }
     if (now - this.lastInstanceHeartbeat >= 10000) {
       this.lastInstanceHeartbeat = now;
@@ -394,7 +488,7 @@ export class WorldRoom extends Room<WorldState> {
 
   private tickPlayerMovement(rt: PlayerRuntime, dt: number) {
     if (rt.path.length === 0) {
-      if (rt.state.moving || rt.state.anim !== 'idle') {
+      if (rt.state.moving || (rt.state.anim !== 'idle' && rt.state.anim !== 'death')) {
         rt.state.moving = false;
         rt.state.anim = 'idle';
         rt.running = false;
@@ -451,70 +545,311 @@ export class WorldRoom extends Room<WorldState> {
 
     rt.lastAttackAt = now;
     rt.state.rotation = Math.atan2(target.state.z - rt.state.z, target.state.x - rt.state.x);
-    this.damageMonster(rt, target, computeDamage(stats, target.def.defense, this.config, 1, this.rng));
+
+    const cls = this.getClassDef(rt);
+    rt.attackToggle = !rt.attackToggle;
+    const anim = cls.id === 'arcanista' ? 'cast' : (rt.attackToggle ? 'attack2' : 'attack');
+    const delivery: SkillDelivery = stats.attackRange > 3.5 ? 'projectile' : 'melee';
+    const element: SkillElement = cls.id === 'arcanista' ? 'lightning' : 'physical';
+    const distance = distance2D(rt.state.x, rt.state.z, target.state.x, target.state.z);
+    const impactDelayMs = delivery === 'projectile' ? Math.round(90 + distance * 34) : 200;
+
+    const hit = this.applyDamageToMonster(rt, target, computeDamage(stats, target.def.defense, this.config, 1, this.rng), now);
+    this.emitCombat({
+      id: this.nextEventId('atk'),
+      type: 'basic_attack',
+      at: now,
+      sourceId: rt.state.id,
+      sourceKind: 'player',
+      sourceName: rt.state.name,
+      name: 'Ataque',
+      element,
+      anim,
+      delivery,
+      fromX: rt.state.x,
+      fromZ: rt.state.z,
+      toX: target.state.x,
+      toZ: target.state.z,
+      radius: delivery === 'projectile' ? 1.2 : 1.6,
+      impactDelayMs,
+      hits: [hit],
+    });
   }
 
-  private performSkill(rt: PlayerRuntime, skillId: string, targetId: string | null) {
+  private performSkill(rt: PlayerRuntime, skillId: string, targetId?: string | null, targetX?: number, targetZ?: number) {
     const cls = this.getClassDef(rt);
     const skill = cls.skills.find(s => s.id === skillId);
-    if (!skill || rt.char.level < skill.unlockLevel) return;
+    if (!skill) return;
+    if (rt.char.level < skill.unlockLevel) {
+      rt.client.send(EV.SYSTEM, `Necesitas nivel ${skill.unlockLevel} para usar ${skill.name}.`);
+      return;
+    }
     const now = Date.now();
     if ((rt.skillCooldowns.get(skillId) ?? 0) > now) return;
-    if (rt.state.mp < skill.mpCost) return;
-    rt.state.mp -= skill.mpCost;
-    rt.skillCooldowns.set(skillId, now + skill.cooldownMs);
+    if (rt.state.mp < skill.mpCost) {
+      rt.client.send(EV.SYSTEM, `Maná insuficiente para ${skill.name}.`);
+      return;
+    }
 
-    const stats = this.getStats(rt);
-    if (skill.aoeRadius && skill.aoeRadius > 0) {
-      let hits = 0;
-      for (const m of this.monsters.values()) {
-        if (m.state.dead) continue;
-        if (distance2D(rt.state.x, rt.state.z, m.state.x, m.state.z) <= skill.range + m.def.radius) {
-          this.damageMonster(rt, m, computeDamage(stats, m.def.defense, this.config, skill.damageMultiplier, this.rng));
-          hits++;
+    let toX = rt.state.x;
+    let toZ = rt.state.z;
+    if (skill.delivery !== 'self') {
+      const tid = targetId || rt.state.targetId;
+      const tm = tid ? this.monsters.get(tid) : undefined;
+      let ax = rt.state.x + Math.cos(rt.state.rotation) * Math.min(skill.range, 6);
+      let az = rt.state.z + Math.sin(rt.state.rotation) * Math.min(skill.range, 6);
+      if (tm && !tm.state.dead) {
+        ax = tm.state.x;
+        az = tm.state.z;
+      } else if (typeof targetX === 'number' && Number.isFinite(targetX) && typeof targetZ === 'number' && Number.isFinite(targetZ)) {
+        ax = targetX;
+        az = targetZ;
+      }
+      let dx = ax - rt.state.x;
+      let dz = az - rt.state.z;
+      let dist = Math.hypot(dx, dz);
+      if (dist < 0.05) {
+        dx = Math.cos(rt.state.rotation);
+        dz = Math.sin(rt.state.rotation);
+        dist = 1;
+      }
+      const reach = Math.min(dist, skill.range);
+      const clamped = clampPosition(rt.state.x + (dx / dist) * reach, rt.state.z + (dz / dist) * reach, this.map.width, this.map.depth);
+      toX = clamped.x;
+      toZ = clamped.z;
+      rt.state.rotation = Math.atan2(toZ - rt.state.z, toX - rt.state.x);
+    }
+
+    rt.state.mp = Math.max(0, rt.state.mp - skill.mpCost);
+    rt.skillCooldowns.set(skillId, now + skill.cooldownMs);
+    rt.path = [];
+    rt.destX = rt.destZ = null;
+    rt.state.moving = false;
+
+    const eventId = this.nextEventId('cast');
+    const baseRadius = skill.aoeRadius ?? (skill.delivery === 'self' ? 1.5 : 1.6);
+
+    if (skill.delivery === 'self' || skill.element === 'shield') {
+      rt.shieldUntil = now + skill.shieldDurationMs;
+      rt.shieldDurationMs = skill.shieldDurationMs;
+      rt.shieldMitigation = skill.shieldMitigation;
+      rt.state.shieldRatio = 1;
+    }
+
+    this.emitCombat({
+      id: eventId,
+      type: 'cast',
+      at: now,
+      sourceId: rt.state.id,
+      sourceKind: 'player',
+      sourceName: rt.state.name,
+      skillId: skill.id,
+      name: skill.name,
+      element: skill.element,
+      anim: skill.anim,
+      delivery: skill.delivery,
+      fromX: rt.state.x,
+      fromZ: rt.state.z,
+      toX,
+      toZ,
+      radius: baseRadius,
+      impactDelayMs: skill.impactDelayMs,
+      leadMs: skill.leadMs,
+      shieldDurationMs: skill.shieldDurationMs,
+      shieldMitigation: skill.shieldMitigation,
+      cooldownMs: skill.cooldownMs,
+      hits: [],
+    });
+
+    if (skill.delivery === 'self') return;
+
+    this.pendingImpacts.push({
+      id: this.nextEventId('imp'),
+      castId: eventId,
+      executeAt: now + skill.impactDelayMs,
+      sourceKind: 'player',
+      casterSessionId: rt.client.sessionId,
+      sourceId: rt.state.id,
+      sourceName: rt.state.name,
+      skillId: skill.id,
+      name: skill.name,
+      element: skill.element,
+      anim: skill.anim,
+      delivery: skill.delivery,
+      fromX: rt.state.x,
+      fromZ: rt.state.z,
+      toX,
+      toZ,
+      radius: baseRadius,
+      range: skill.range,
+      impactDelayMs: skill.impactDelayMs,
+      damageMultiplier: skill.damageMultiplier,
+    });
+  }
+
+  private tickPendingImpacts(now: number) {
+    if (this.pendingImpacts.length === 0) return;
+    const due: PendingImpact[] = [];
+    this.pendingImpacts = this.pendingImpacts.filter(p => {
+      if (p.executeAt <= now) {
+        due.push(p);
+        return false;
+      }
+      return true;
+    });
+
+    for (const p of due) {
+      const hits: CombatHit[] = [];
+      if (p.sourceKind === 'player') {
+        const rt = p.casterSessionId ? this.players.get(p.casterSessionId) : undefined;
+        if (!rt || rt.state.dead) continue;
+        const stats = this.getStats(rt);
+        const targets: MonsterRuntime[] = [];
+        for (const m of this.monsters.values()) {
+          if (m.state.dead) continue;
+          const inRange = p.delivery === 'melee'
+            ? distance2D(p.fromX, p.fromZ, m.state.x, m.state.z) <= p.range + m.def.radius
+            : distance2D(p.toX, p.toZ, m.state.x, m.state.z) <= p.radius + m.def.radius;
+          if (inRange) targets.push(m);
+        }
+        targets.sort((a, b) => distance2D(p.toX, p.toZ, a.state.x, a.state.z) - distance2D(p.toX, p.toZ, b.state.x, b.state.z));
+        for (const m of targets.slice(0, 12)) {
+          const result = computeDamage(stats, m.def.defense, this.config, p.damageMultiplier, this.rng);
+          hits.push(this.applyDamageToMonster(rt, m, result, now));
+        }
+      } else {
+        const src = p.sourceMonsterId ? this.monsters.get(p.sourceMonsterId) : undefined;
+        if (!src || src.state.dead) continue;
+        for (const prt of this.players.values()) {
+          if (prt.state.dead || this.isInSafeZone(prt.state.x, prt.state.z)) continue;
+          if (distance2D(p.toX, p.toZ, prt.state.x, prt.state.z) > p.radius) continue;
+          const pStats = this.getStats(prt);
+          const roll = src.def.damage[0] + this.rng() * (src.def.damage[1] - src.def.damage[0]);
+          const raw = Math.max(this.config.combat.minDamage, Math.floor(roll * p.damageMultiplier - pStats.defense * this.config.combat.defenseMitigationFactor));
+          hits.push(this.applyDamageToPlayer(prt, raw, src.state.name, now));
         }
       }
-      if (hits === 0) rt.client.send(EV.SYSTEM, `${skill.name} no impactó ningún objetivo.`);
-    } else {
-      const id = targetId || rt.state.targetId;
-      const m = id ? this.monsters.get(id) : undefined;
-      if (!m || m.state.dead) return;
-      if (distance2D(rt.state.x, rt.state.z, m.state.x, m.state.z) > skill.range + m.def.radius) {
-        rt.client.send(EV.SYSTEM, 'Objetivo fuera de alcance.');
-        return;
-      }
-      rt.state.targetId = m.state.id;
-      this.damageMonster(rt, m, computeDamage(stats, m.def.defense, this.config, skill.damageMultiplier, this.rng));
+
+      this.emitCombat({
+        id: p.id,
+        type: 'impact',
+        at: now,
+        sourceId: p.sourceId,
+        sourceKind: p.sourceKind,
+        sourceName: p.sourceName,
+        skillId: p.skillId,
+        castId: p.castId,
+        name: p.name,
+        element: p.element,
+        anim: p.anim,
+        delivery: p.delivery,
+        fromX: p.fromX,
+        fromZ: p.fromZ,
+        toX: p.toX,
+        toZ: p.toZ,
+        radius: p.radius,
+        impactDelayMs: 0,
+        training: p.training,
+        hits,
+      });
     }
   }
 
-  private damageMonster(rt: PlayerRuntime, m: MonsterRuntime, result: { damage: number; crit: boolean }) {
-    m.state.hp = Math.max(0, m.state.hp - result.damage);
-    rt.client.send(EV.SYSTEM, `${result.crit ? 'CRÍTICO ' : ''}${result.damage} daño a ${m.state.name}`);
-    if (m.state.hp > 0) return;
+  private applyDamageToMonster(rt: PlayerRuntime, target: MonsterRuntime, result: { damage: number; crit: boolean }, now: number): CombatHit {
+    if (target.state.dead) {
+      return {
+        targetKind: 'monster', targetId: target.state.id, name: target.def.name, x: target.state.x, z: target.state.z,
+        damage: 0, crit: false, killed: false, shielded: false, hpAfter: 0, maxHp: target.state.maxHp,
+      };
+    }
+    target.state.hp = Math.max(0, target.state.hp - result.damage);
+    const killed = target.state.hp <= 0;
+    const hit: CombatHit = {
+      targetKind: 'monster',
+      targetId: target.state.id,
+      name: target.def.name,
+      x: target.state.x,
+      z: target.state.z,
+      damage: result.damage,
+      crit: result.crit,
+      killed,
+      shielded: false,
+      hpAfter: Math.ceil(target.state.hp),
+      maxHp: target.state.maxHp,
+    };
 
-    m.state.dead = true;
-    this.state.monsters.delete(m.state.id);
-    this.monsters.delete(m.state.id);
-    m.respawnAt = Date.now() + m.def.respawnMs;
-    if (rt.state.targetId === m.state.id) rt.state.targetId = '';
+    if (!killed) {
+      target.aggroTargetId = rt.state.id;
+      target.aggroUntil = now + 7000;
+      this.checkMonsterAggro(target);
+      return hit;
+    }
 
-    const gold = m.def.gold[0] + Math.floor(this.rng() * (m.def.gold[1] - m.def.gold[0] + 1));
+    target.state.dead = true;
+    target.state.anim = 'death';
+    target.deadAt = now;
+    target.bossWindupUntil = 0;
+    target.aggroTargetId = '';
+    target.aggroUntil = 0;
+    target.respawnAt = now + (target.state.training ? Math.min(target.def.respawnMs, 4500) : target.def.respawnMs);
+    for (const p of this.players.values()) {
+      if (p.state.targetId === target.state.id) p.state.targetId = '';
+    }
+
+    if (target.state.training) {
+      this.broadcast(EV.MONSTER_DIED, { monsterId: target.state.id, killer: rt.state.name, training: true });
+      return hit;
+    }
+
+    const gold = target.def.gold[0] + Math.floor(this.rng() * (target.def.gold[1] - target.def.gold[0] + 1));
     const gainedItems: { itemId: string; quantity: number }[] = [];
-    for (const d of m.def.drops) {
+    for (const d of target.def.drops) {
       if (this.rng() < d.chance) {
-        this.spawnDrop(m.state.x, m.state.z, d.itemId);
+        this.spawnDrop(target.state.x, target.state.z, d.itemId);
       }
     }
-    this.grantRewards(rt, m.def.exp, gold, gainedItems);
-    this.broadcast(EV.MONSTER_DIED, { monsterId: m.state.id, killer: rt.state.name });
+    void this.grantRewards(rt, target.def.exp, gold, gainedItems);
+    this.broadcast(EV.MONSTER_DIED, { monsterId: target.state.id, killer: rt.state.name });
+    return hit;
   }
 
-  private grantRewards(rt: PlayerRuntime, exp: number, gold: number, items: { itemId: string; quantity: number }[]) {
+  private applyDamageToPlayer(rt: PlayerRuntime, rawDamage: number, sourceName: string, now: number): CombatHit {
+    const shielded = now < rt.shieldUntil && rt.shieldMitigation > 0;
+    const dmg = shielded ? Math.max(1, Math.floor(rawDamage * (1 - rt.shieldMitigation))) : rawDamage;
+    rt.state.hp = Math.max(0, rt.state.hp - dmg);
+    const killed = rt.state.hp <= 0;
+    if (killed) this.killPlayer(rt, sourceName);
+    return {
+      targetKind: 'player',
+      targetId: rt.state.id,
+      name: rt.state.name,
+      x: rt.state.x,
+      z: rt.state.z,
+      damage: dmg,
+      crit: false,
+      killed,
+      shielded,
+      hpAfter: Math.ceil(rt.state.hp),
+      maxHp: rt.state.maxHp,
+    };
+  }
+
+  private checkMonsterAggro(m: MonsterRuntime) {
+    if (!m.aggroTargetId || this.findPlayerByCharId(m.aggroTargetId)) return;
+    m.aggroTargetId = '';
+    m.aggroUntil = 0;
+  }
+
+  private findPlayerByCharId(id: string) {
+    for (const p of this.players.values()) {
+      if (p.state.id === id) return p;
+    }
+    return null;
+  }
+
+  private async grantRewards(rt: PlayerRuntime, exp: number, gold: number, items: { itemId: string; quantity: number }[]) {
     rt.char.exp += exp;
     rt.char.gold += gold;
-    rt.state.exp = rt.char.exp;
-    rt.state.gold = rt.char.gold;
     let leveled = false;
     while (rt.char.level < this.config.maxLevel) {
       const next = expForLevel(rt.char.level + 1, this.config.expCurve);
@@ -523,15 +858,18 @@ export class WorldRoom extends Room<WorldState> {
       rt.char.statPoints += this.config.statPointsPerLevel;
       leveled = true;
     }
+    if (leveled) this.refreshStats(rt);
+    await this.saveRuntime(rt, true);
+    rt.state.exp = rt.char.exp;
+    rt.state.gold = rt.char.gold;
+    rt.state.level = rt.char.level;
+    rt.state.statPoints = rt.char.statPoints;
     if (leveled) {
-      this.refreshStats(rt);
-      rt.state.level = rt.char.level;
       rt.state.hp = rt.state.maxHp;
       rt.state.mp = rt.state.maxMp;
       this.broadcast(EV.SYSTEM, `${rt.state.name} ha alcanzado el nivel ${rt.char.level}!`);
     }
     rt.client.send(EV.GAIN, { exp, gold, level: rt.char.level, items });
-    this.saveRuntime(rt);
   }
 
   private spawnDrop(x: number, z: number, itemId: string) {
@@ -552,8 +890,8 @@ export class WorldRoom extends Room<WorldState> {
     this.addItemToInventory(rt, drop.state.itemId, 1);
     this.state.drops.delete(dropId);
     this.drops.delete(dropId);
+    void this.saveRuntime(rt);
     rt.client.send(EV.GAIN, { exp: 0, gold: 0, level: rt.char.level, items: [{ itemId: drop.state.itemId, quantity: 1 }] });
-    this.saveRuntime(rt);
   }
 
   private tickAutoPickup(rt: PlayerRuntime) {
@@ -610,32 +948,179 @@ export class WorldRoom extends Room<WorldState> {
     rt.state.z = dest.z;
     rt.path = [];
     rt.destX = rt.destZ = null;
+    rt.state.anim = 'idle';
+    rt.state.moving = false;
     await this.saveRuntime(rt);
     rt.client.send(EV.MAP_CHANGED, { mapId: targetMap.id, x: dest.x, z: dest.z });
   }
 
   private tickMonster(m: MonsterRuntime, dt: number, now: number) {
     if (m.state.dead) {
-      if (now >= m.respawnAt) {
-        m.state.dead = false;
-        m.state.hp = m.state.maxHp;
-        m.state.x = m.state.homeX;
-        m.state.z = m.state.homeZ;
-        this.state.monsters.set(m.state.id, m.state);
+      m.state.anim = 'death';
+      if (!m.removedFromState && now - m.deadAt >= CORPSE_DURATION_MS) {
+        this.state.monsters.delete(m.state.id);
+        m.removedFromState = true;
       }
+      if (now >= m.respawnAt) {
+        if (m.removedFromState) {
+          m.state = this.buildMonsterState(m.def, m.state.homeX, m.state.homeZ, m.state.training, m.state.id);
+          this.state.monsters.set(m.state.id, m.state);
+          m.removedFromState = false;
+        } else {
+          m.state.dead = false;
+          m.state.hp = m.state.maxHp;
+          m.state.x = m.state.homeX;
+          m.state.z = m.state.homeZ;
+          m.state.rotation = 0;
+          m.state.anim = 'idle';
+        }
+        m.aggroTargetId = '';
+        m.aggroUntil = 0;
+        m.bossWindupUntil = 0;
+        m.lastAttackAt = now;
+        m.nextBossAoeAt = now + (m.def.bossAoe ? 3000 : 0);
+        this.emitCombat({
+          id: this.nextEventId('mresp'),
+          type: 'respawn',
+          at: now,
+          sourceId: m.state.id,
+          sourceKind: 'monster',
+          sourceName: m.state.name,
+          name: m.state.name,
+          element: m.def.element,
+          anim: 'idle',
+          delivery: 'self',
+          fromX: m.state.x,
+          fromZ: m.state.z,
+          toX: m.state.x,
+          toZ: m.state.z,
+          radius: m.def.radius,
+          impactDelayMs: 0,
+          training: m.state.training,
+          hits: [],
+        });
+      }
+      return;
+    }
+
+    if (m.state.training) {
+      m.state.anim = 'idle';
+      if (m.aggroTargetId && now < m.aggroUntil) {
+        const target = this.findPlayerByCharId(m.aggroTargetId);
+        if (target && !target.state.dead) {
+          const d = distance2D(m.state.x, m.state.z, target.state.x, target.state.z);
+          m.state.rotation = Math.atan2(target.state.z - m.state.z, target.state.x - m.state.x);
+          if (d <= 12 && now - m.lastAttackAt >= m.def.attackIntervalMs + 700) {
+            m.lastAttackAt = now;
+            this.emitCombat({
+              id: this.nextEventId('train'),
+              type: 'monster_attack',
+              at: now,
+              sourceId: m.state.id,
+              sourceKind: 'monster',
+              sourceName: m.state.name,
+              name: 'Ataque de entrenamiento',
+              element: m.def.element,
+              anim: m.def.attackAnim,
+              delivery: m.def.attackKind === 'projectile' ? 'projectile' : 'melee',
+              fromX: m.state.x,
+              fromZ: m.state.z,
+              toX: target.state.x,
+              toZ: target.state.z,
+              radius: 1.4,
+              impactDelayMs: 260,
+              training: true,
+              hits: [],
+            });
+          }
+        }
+      } else {
+        m.aggroTargetId = '';
+      }
+      return;
+    }
+
+    if (now < m.bossWindupUntil) {
+      m.state.anim = 'idle';
       return;
     }
 
     let nearest: PlayerRuntime | null = null;
     let nearestDist = Infinity;
+    const aggroPlayer = m.aggroTargetId && now < m.aggroUntil ? this.findPlayerByCharId(m.aggroTargetId) : null;
     for (const rt of this.players.values()) {
       if (rt.state.dead || this.isInSafeZone(rt.state.x, rt.state.z)) continue;
       const d = distance2D(m.state.x, m.state.z, rt.state.x, rt.state.z);
       if (d < m.def.aggroRadius && d < nearestDist) { nearest = rt; nearestDist = d; }
     }
+    if (aggroPlayer && !aggroPlayer.state.dead && !this.isInSafeZone(aggroPlayer.state.x, aggroPlayer.state.z)) {
+      const ad = distance2D(m.state.x, m.state.z, aggroPlayer.state.x, aggroPlayer.state.z);
+      if (ad < m.def.aggroRadius * 1.8) { nearest = aggroPlayer; nearestDist = ad; }
+    }
+
+    const homeDist = distance2D(m.state.x, m.state.z, m.state.homeX, m.state.homeZ);
+    if (nearest && homeDist > 32) {
+      nearest = null;
+      m.aggroTargetId = '';
+      m.aggroUntil = 0;
+    }
 
     if (nearest) {
+      if (m.def.bossAoe && nearestDist <= m.def.bossAoe.range && now >= m.nextBossAoeAt) {
+        const aoe = m.def.bossAoe;
+        m.nextBossAoeAt = now + aoe.cooldownMs;
+        m.lastAttackAt = now;
+        m.bossWindupUntil = now + aoe.windupMs;
+        m.state.rotation = Math.atan2(nearest.state.z - m.state.z, nearest.state.x - m.state.x);
+        m.state.anim = 'idle';
+        const aoeId = this.nextEventId('baoe');
+        this.emitCombat({
+          id: aoeId,
+          type: 'boss_telegraph',
+          at: now,
+          sourceId: m.state.id,
+          sourceKind: 'monster',
+          sourceName: m.state.name,
+          name: aoe.name,
+          element: m.def.element,
+          anim: aoe.anim || 'skill',
+          delivery: 'aoe',
+          fromX: m.state.x,
+          fromZ: m.state.z,
+          toX: m.state.x,
+          toZ: m.state.z,
+          radius: aoe.radius,
+          impactDelayMs: aoe.windupMs,
+          leadMs: aoe.windupMs,
+          training: false,
+          hits: [],
+        });
+        this.pendingImpacts.push({
+          id: this.nextEventId('bimp'),
+          castId: aoeId,
+          executeAt: now + aoe.windupMs,
+          sourceKind: 'monster',
+          sourceMonsterId: m.state.id,
+          sourceId: m.state.id,
+          sourceName: m.state.name,
+          name: aoe.name,
+          element: m.def.element,
+          anim: aoe.anim || 'skill',
+          delivery: 'aoe',
+          fromX: m.state.x,
+          fromZ: m.state.z,
+          toX: m.state.x,
+          toZ: m.state.z,
+          radius: aoe.radius,
+          range: aoe.range,
+          impactDelayMs: aoe.windupMs,
+          damageMultiplier: aoe.multiplier,
+        });
+        return;
+      }
+
       if (nearestDist > m.def.attackRange) {
+        m.state.anim = m.def.moveSpeed >= 3.2 ? 'run' : 'walk';
         const step = Math.min(nearestDist - m.def.attackRange, m.def.moveSpeed * dt);
         const dx = (nearest.state.x - m.state.x) / nearestDist;
         const dz = (nearest.state.z - m.state.z) / nearestDist;
@@ -645,31 +1130,83 @@ export class WorldRoom extends Room<WorldState> {
         m.state.rotation = Math.atan2(dz, dx);
       } else if (now - m.lastAttackAt >= m.def.attackIntervalMs) {
         m.lastAttackAt = now;
-        const roll = m.def.damage[0] + Math.floor(this.rng() * (m.def.damage[1] - m.def.damage[0] + 1));
-        const playerStats = this.getStats(nearest);
-        const dmg = Math.max(1, Math.floor(roll - playerStats.defense * this.config.combat.defenseMitigationFactor));
-        nearest.state.hp = Math.max(0, nearest.state.hp - dmg);
-        nearest.client.send(EV.SYSTEM, `${m.state.name} te inflige ${dmg} daño`);
-        if (nearest.state.hp <= 0) this.killPlayer(nearest, m.state.name);
+        m.swingToggle = !m.swingToggle;
+        m.state.anim = 'idle';
+        const anim = m.def.attackAnim || (m.swingToggle ? 'attack2' : 'attack');
+        const delivery: SkillDelivery = m.def.attackKind === 'projectile' ? 'projectile' : 'melee';
+        const impactDelayMs = delivery === 'projectile' ? Math.round(240 + nearestDist * 42) : 240;
+        const blastRadius = delivery === 'projectile' ? 1.8 : Math.max(2.0, m.def.attackRange + 0.5);
+        this.emitCombat({
+          id: this.nextEventId('matk'),
+          type: 'monster_attack',
+          at: now,
+          sourceId: m.state.id,
+          sourceKind: 'monster',
+          sourceName: m.state.name,
+          name: m.def.name,
+          element: m.def.element,
+          anim,
+          delivery,
+          fromX: m.state.x,
+          fromZ: m.state.z,
+          toX: nearest.state.x,
+          toZ: nearest.state.z,
+          radius: blastRadius,
+          impactDelayMs,
+          training: false,
+          hits: [],
+        });
+        this.pendingImpacts.push({
+          id: this.nextEventId('mimp'),
+          castId: '',
+          executeAt: now + impactDelayMs,
+          sourceKind: 'monster',
+          sourceMonsterId: m.state.id,
+          sourceId: m.state.id,
+          sourceName: m.state.name,
+          name: m.def.name,
+          element: m.def.element,
+          anim,
+          delivery,
+          fromX: m.state.x,
+          fromZ: m.state.z,
+          toX: nearest.state.x,
+          toZ: nearest.state.z,
+          radius: blastRadius,
+          range: m.def.attackRange,
+          impactDelayMs,
+          damageMultiplier: 1,
+        });
+      } else {
+        m.state.anim = 'idle';
       }
     } else {
       const hd = distance2D(m.state.x, m.state.z, m.state.homeX, m.state.homeZ);
-      if (hd > 0.2) {
+      if (hd > 0.6) {
+        m.state.anim = 'walk';
+        m.state.rotation = Math.atan2(m.state.homeZ - m.state.z, m.state.homeX - m.state.x);
         const step = Math.min(hd, m.def.moveSpeed * dt);
         m.state.x += ((m.state.homeX - m.state.x) / hd) * step;
         m.state.z += ((m.state.homeZ - m.state.z) / hd) * step;
+      } else {
+        m.state.anim = 'idle';
       }
     }
   }
 
   private killPlayer(rt: PlayerRuntime, killer: string) {
+    if (rt.state.dead) return;
     rt.state.dead = true;
     rt.state.hp = 0;
     rt.destX = rt.destZ = null;
     rt.path = [];
     rt.state.moving = false;
-    rt.state.anim = 'idle';
+    rt.state.anim = 'death';
     rt.state.targetId = '';
+    rt.shieldUntil = 0;
+    rt.shieldDurationMs = 0;
+    rt.shieldMitigation = 0;
+    rt.state.shieldRatio = 0;
     rt.respawnAt = Date.now() + 4000;
     const lostGold = Math.floor(rt.char.gold * 0.03);
     rt.char.gold -= lostGold;
@@ -685,13 +1222,39 @@ export class WorldRoom extends Room<WorldState> {
       : validateSpawn(this.map.spawn.x, this.map.spawn.z, this.map);
     rt.state.x = safe.x;
     rt.state.z = safe.z;
-    rt.state.hp = Math.floor(rt.state.maxHp * 0.6);
-    rt.state.mp = Math.floor(rt.state.maxMp * 0.6);
+    rt.state.hp = Math.floor(rt.state.maxHp);
+    rt.state.mp = Math.floor(rt.state.maxMp);
+    rt.state.anim = 'idle';
+    rt.state.moving = false;
+    rt.path = [];
+    rt.destX = rt.destZ = null;
+    rt.shieldUntil = 0;
+    rt.shieldDurationMs = 0;
+    rt.shieldMitigation = 0;
+    rt.state.shieldRatio = 0;
     rt.client.send(EV.SYSTEM, 'Has renacido en el punto de aparición.');
+    this.emitCombat({
+      id: this.nextEventId('resp'),
+      type: 'respawn',
+      at: Date.now(),
+      sourceId: rt.state.id,
+      sourceKind: 'player',
+      sourceName: rt.state.name,
+      name: 'Renacimiento',
+      element: 'physical',
+      anim: 'idle',
+      delivery: 'self',
+      fromX: rt.state.x,
+      fromZ: rt.state.z,
+      toX: rt.state.x,
+      toZ: rt.state.z,
+      radius: 1.5,
+      impactDelayMs: 0,
+      hits: [],
+    });
   }
 
-  private spawnMonster(def: MonsterDef, x: number, z: number) {
-    const id = `${def.id}:${randomUUID().slice(0, 8)}`;
+  private buildMonsterState(def: MonsterDef, x: number, z: number, training: boolean, id: string): MonsterState {
     const state = new MonsterState();
     state.id = id;
     state.defId = def.id;
@@ -703,8 +1266,31 @@ export class WorldRoom extends Room<WorldState> {
     state.z = z;
     state.homeX = x;
     state.homeZ = z;
+    state.anim = 'idle';
+    state.training = training;
+    state.isBoss = def.isBoss;
+    state.element = def.element;
+    state.displayScale = def.displayScale;
+    return state;
+  }
+
+  private spawnMonster(def: MonsterDef, x: number, z: number, training = false) {
+    const id = `${def.id}:${randomUUID().slice(0, 8)}`;
+    const state = this.buildMonsterState(def, x, z, training, id);
     this.state.monsters.set(id, state);
-    this.monsters.set(id, { state, def, respawnAt: 0, lastAttackAt: 0 });
+    this.monsters.set(id, {
+      state,
+      def,
+      respawnAt: 0,
+      lastAttackAt: 0,
+      deadAt: 0,
+      removedFromState: false,
+      nextBossAoeAt: Date.now() + 4000,
+      bossWindupUntil: 0,
+      aggroTargetId: '',
+      aggroUntil: 0,
+      swingToggle: false,
+    });
   }
 
   private toSnapshot(rt: PlayerRuntime): CharacterSnapshot {
@@ -716,7 +1302,7 @@ export class WorldRoom extends Room<WorldState> {
       level: rt.char.level,
       exp: rt.char.exp,
       statPoints: rt.char.statPoints,
-      attributes: rt.char.attributes,
+      attributes: { ...rt.char.attributes },
       hp: Math.ceil(rt.state.hp),
       mp: Math.ceil(rt.state.mp),
       mapId: rt.char.mapId,
@@ -728,7 +1314,7 @@ export class WorldRoom extends Room<WorldState> {
     };
   }
 
-  private saveRuntime(rt: PlayerRuntime) {
+  private saveRuntime(rt: PlayerRuntime, deferProgressState = false): Promise<void> {
     rt.char.hp = Math.ceil(rt.state.hp);
     rt.char.mp = Math.ceil(rt.state.mp);
     rt.char.x = rt.state.x;
@@ -737,11 +1323,19 @@ export class WorldRoom extends Room<WorldState> {
       rt.char.safeX = rt.state.x;
       rt.char.safeZ = rt.state.z;
     }
-    rt.char.exp = rt.state.exp;
-    rt.char.gold = rt.state.gold;
-    rt.char.level = rt.state.level;
-    rt.char.statPoints = rt.state.statPoints;
+    if (!deferProgressState) {
+      rt.state.exp = rt.char.exp;
+      rt.state.gold = rt.char.gold;
+      rt.state.level = rt.char.level;
+      rt.state.statPoints = rt.char.statPoints;
+    }
     rt.lastSaveAt = Date.now();
-    return this.repos.characters.saveProgress(this.toSnapshot(rt), rt.char.items);
+    const snapshot = this.toSnapshot(rt);
+    const items = rt.char.items.map(i => ({ ...i }));
+    const task = rt.saveChain.then(() => this.repos.characters.saveProgress(snapshot, items));
+    rt.saveChain = task.catch(err => {
+      console.error(`[room] saveProgress failed for ${rt.char.id}:`, err);
+    });
+    return rt.saveChain;
   }
 }

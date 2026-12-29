@@ -1,9 +1,13 @@
 import {
-  Color3, DynamicTexture, Mesh, MeshBuilder, Scene, ShadowGenerator,
-  StandardMaterial, TransformNode,
+  AssetContainer, Color3, DynamicTexture, Mesh, MeshBuilder, Node, PBRMaterial,
+  Scene, SceneLoader, ShadowGenerator, Skeleton, StandardMaterial, TransformNode, Vector3,
 } from '@babylonjs/core';
+import type { AnimationGroup } from '@babylonjs/core';
+import '@babylonjs/loaders/glTF';
 
-export type CharacterAnim = 'idle' | 'walk' | 'run';
+export type CharacterAnim =
+  | 'idle' | 'walk' | 'run' | 'sprint' | 'talk'
+  | 'attack' | 'attack2' | 'skill' | 'cast' | 'shield' | 'hit' | 'death';
 
 export interface CharacterAppearance {
   name: string;
@@ -11,328 +15,637 @@ export interface CharacterAppearance {
   level: number;
   kind: 'player' | 'npc' | 'monster';
   npcType?: string;
+  modelKey?: string;
+  displayScale?: number;
+  isBoss?: boolean;
+  isTraining?: boolean;
   isSelf?: boolean;
 }
 
-const PALETTE: Record<string, { body: string; trim: string; accent: string }> = {
-  caballero: { body: '#3f6ea8', trim: '#c0c6cc', accent: '#d9b451' },
-  arcanista: { body: '#6f4ca8', trim: '#b79be0', accent: '#5ec8ff' },
-  exploradora: { body: '#3c7d4a', trim: '#9ec48a', accent: '#c89b5a' },
-  hibrido: { body: '#a8663b', trim: '#e0b07e', accent: '#ff9e3d' },
-  herrero: { body: '#7b4b32', trim: '#b0a89d', accent: '#ff9e3d' },
-  comerciante: { body: '#3d7a8c', trim: '#d4b474', accent: '#d9b451' },
-  bienvenida: { body: '#a65d74', trim: '#e7c9a9', accent: '#5ec8ff' },
-  guardia: { body: '#5a6470', trim: '#c0c6cc', accent: '#d9b451' },
-  monster: { body: '#8f3b35', trim: '#522b28', accent: '#ff7043' },
+interface OneShotRequest {
+  anim: CharacterAnim;
+  durationMs?: number;
+  speedRatio?: number;
+  force?: boolean;
+  requestedAt: number;
+}
+
+const NPC_MODELS: Record<string, string> = {
+  bienvenida: 'npc_elena',
+  herrero: 'npc_dorn',
+  comerciante: 'npc_lira',
+  guardia: 'npc_roland',
+  npc_elena: 'npc_elena',
+  npc_dorn: 'npc_dorn',
+  npc_lira: 'npc_lira',
+  npc_roland: 'npc_roland',
 };
+
+const MODEL_HEIGHTS: Record<string, number> = {
+  caballero: 1.82, arcanista: 1.85, exploradora: 1.8, hibrido: 1.79,
+  npc_elena: 1.8, npc_dorn: 1.81, npc_lira: 1.81, npc_roland: 2.11,
+  lobo_sombra: 1.24, goblin: 1.81, skeleton_warrior: 1.8, centinela: 2.0,
+  golem: 1.5, demonio: 1.49, boss_umbral: 1.83,
+};
+
+const LOOP_ANIMS = new Set(['idle', 'walk', 'run', 'sprint', 'talk']);
+const ONE_SHOT_PRIORITY: Record<string, number> = {
+  attack: 50, attack2: 50, shield: 55, skill: 60, cast: 60, hit: 30, death: 100,
+};
+
+const FALLBACKS: Record<string, string[]> = {
+  attack2: ['attack2', 'attack', 'skill'],
+  attack: ['attack', 'attack2', 'skill'],
+  cast: ['cast', 'skill', 'attack'],
+  skill: ['skill', 'cast', 'attack'],
+  shield: ['shield', 'skill', 'cast'],
+  hit: ['hit', 'attack'],
+  sprint: ['sprint', 'run'],
+  walk: ['walk', 'idle'],
+  run: ['run', 'walk', 'idle'],
+  talk: ['talk', 'idle'],
+};
+
+const MODEL_SCALE_DEFAULTS: Record<string, number> = {
+  goblin: 0.78, lobo_sombra: 1.18, skeleton_warrior: 1.06, golem: 2.05,
+  centinela: 1.28, demonio: 1.85, boss_umbral: 2.35,
+};
+
+type ContainerCache = Map<string, Promise<AssetContainer>>;
+const containerCaches = new WeakMap<Scene, ContainerCache>();
+
+function releaseContainer(container: AssetContainer) {
+  try {
+    for (const g of [...container.animationGroups]) g.dispose();
+    for (const s of [...container.skeletons]) s.dispose();
+    for (const m of [...container.meshes]) m.dispose(false, false);
+    for (const tn of [...container.transformNodes]) tn.dispose(true);
+  } catch {
+    // La escena ya se está destruyendo.
+  }
+}
+
+export function loadModelContainer(scene: Scene, modelKey: string): Promise<AssetContainer> {
+  let cache = containerCaches.get(scene);
+  if (!cache) {
+    cache = new Map();
+    containerCaches.set(scene, cache);
+    const owned = cache;
+    scene.onDisposeObservable.addOnce(() => {
+      for (const p of owned.values()) {
+        p.then(c => releaseContainer(c)).catch(() => {});
+      }
+      owned.clear();
+    });
+  }
+  const existing = cache.get(modelKey);
+  if (existing) return existing;
+
+  const promise = SceneLoader.LoadAssetContainerAsync('', `/models/${modelKey}.glb`, scene, undefined, '.glb')
+    .then(container => {
+      for (const mat of container.materials) {
+        if (mat instanceof PBRMaterial) {
+          mat.environmentIntensity = 1.25;
+          mat.maxSimultaneousLights = 8;
+        }
+      }
+      return container;
+    })
+    .catch(err => {
+      cache!.delete(modelKey);
+      console.error(`[CharacterVisual] No se pudo cargar /models/${modelKey}.glb`, err);
+      throw err;
+    });
+  cache.set(modelKey, promise);
+  return promise;
+}
+
+function resolveModelKey(appearance: CharacterAppearance): string {
+  if (appearance.modelKey) return appearance.modelKey;
+  if (appearance.kind === 'npc') return NPC_MODELS[appearance.npcType || ''] || 'npc_elena';
+  if (appearance.kind === 'monster') return MODEL_SCALE_DEFAULTS[appearance.classId] ? appearance.classId : 'goblin';
+  return ['caballero', 'arcanista', 'exploradora', 'hibrido'].includes(appearance.classId) ? appearance.classId : 'caballero';
+}
 
 export class CharacterVisual {
   readonly root: TransformNode;
-  readonly body: Mesh;
-  private torso: Mesh;
-  private head: Mesh;
-  private armL: TransformNode;
-  private armR: TransformNode;
-  private legL: TransformNode;
-  private legR: TransformNode;
-  private cape?: Mesh;
-  private shadowDisc: Mesh;
+  readonly modelPivot: TransformNode;
+  readonly modelKey: string;
+  readonly displayScale: number;
+  body: Mesh;
+
+  private appearance: CharacterAppearance;
+  private shadow?: ShadowGenerator;
+  private modelNodes: Node[] = [];
+  private modelMeshes: Mesh[] = [];
+  private skeletons: Skeleton[] = [];
+  private groups = new Map<string, AnimationGroup>();
+  private ownedGroups: AnimationGroup[] = [];
+  private activeGroup: AnimationGroup | null = null;
+  private activeGroupIsLoop = false;
+  private activePriority = 0;
+  private oneShotTimer = 0;
+  private baseAnim = 'idle';
+  private isDead = false;
+  private loaded = false;
+  private disposed = false;
   private labelTex?: DynamicTexture;
+  private labelPlane?: Mesh;
   private barTex?: DynamicTexture;
+  private barPlane?: Mesh;
+  private selfRing?: Mesh;
+  private selectRing?: Mesh;
   private barLast = '';
   private labelLast = '';
-  private anim: CharacterAnim = 'idle';
-  private phase = 0;
-  private ownedMaterials: StandardMaterial[] = [];
+  private pendingOneShot: OneShotRequest | null = null;
+  private labelY: number;
+  private pickMeta: { kind: string; id: string; glbPart?: boolean; modelKey?: string };
 
   constructor(private scene: Scene, key: string, appearance: CharacterAppearance, shadow?: ShadowGenerator) {
-    this.root = new TransformNode(key, scene);
-    const colors = PALETTE[appearance.npcType || appearance.classId] || PALETTE.monster;
-    const clothMat = this.makeMat(key + 'ClothMat', colors.body, appearance.isSelf ? 0.18 : 0.04);
-    const armorMat = this.makeMat(key + 'ArmorMat', '#8f97a3', 0.03);
-    armorMat.specularColor = new Color3(0.55, 0.58, 0.62);
-    armorMat.specularPower = 48;
-    const trimMat = this.makeMat(key + 'TrimMat', colors.trim, 0.05);
-    trimMat.specularColor = new Color3(0.5, 0.52, 0.55);
-    const accentMat = this.makeMat(key + 'AccentMat', colors.accent, 0.25);
-    const skinMat = this.makeMat(key + 'SkinMat', '#e0b994', 0);
-    const darkMat = this.makeMat(key + 'DarkMat', '#3a2a20', 0);
-    const casters: Mesh[] = [];
+    this.appearance = appearance;
+    this.shadow = shadow;
+    this.modelKey = resolveModelKey(appearance);
+    this.displayScale = appearance.displayScale && appearance.displayScale > 0
+      ? appearance.displayScale
+      : (appearance.kind === 'monster' ? (MODEL_SCALE_DEFAULTS[this.modelKey] || 1) : 1);
 
-    const add = (mesh: Mesh, cast = false) => {
-      mesh.parent = this.root;
-      mesh.isPickable = true;
-      if (cast) casters.push(mesh);
-      return mesh;
+    this.root = new TransformNode(key, scene);
+    this.modelPivot = new TransformNode(key + '_modelPivot', scene);
+    this.modelPivot.parent = this.root;
+    this.modelPivot.scaling.setAll(this.displayScale);
+
+    const baseH = MODEL_HEIGHTS[this.modelKey] || 1.8;
+    const worldH = baseH * this.displayScale;
+    this.labelY = worldH + (this.displayScale > 1.5 ? 0.65 : 0.42);
+
+    this.pickMeta = {
+      kind: appearance.kind,
+      id: key.slice(2),
+      modelKey: this.modelKey,
     };
 
-    this.torso = add(MeshBuilder.CreateBox(key + 'Chest', { width: 0.64, height: 0.76, depth: 0.42 }, scene), true);
-    this.torso.position.y = 1.18;
-    this.torso.material = armorMat;
+    const proxyH = worldH;
+    const proxyW = Math.max(0.9, Math.min(3.2, worldH * 0.75));
+    this.body = MeshBuilder.CreateBox(key + '_pickProxy', { width: proxyW, height: proxyH, depth: proxyW }, scene);
+    this.body.parent = this.root;
+    this.body.position.y = proxyH / 2;
+    this.body.visibility = 0;
+    this.body.isPickable = true;
+    this.body.metadata = this.pickMeta;
 
-    const tabard = add(MeshBuilder.CreateBox(key + 'Tabard', { width: 0.46, height: 0.68, depth: 0.08 }, scene));
-    tabard.position.set(0, 1.12, 0.23);
-    tabard.material = clothMat;
+    this.buildOverlays(key, worldH);
 
-    const belt = add(MeshBuilder.CreateBox(key + 'Belt', { width: 0.68, height: 0.13, depth: 0.46 }, scene));
-    belt.position.y = 0.82;
-    belt.material = accentMat;
+    loadModelContainer(scene, this.modelKey)
+      .then(container => {
+        if (this.disposed || this.scene.isDisposed) return;
+        this.attachInstance(container);
+      })
+      .catch(err => {
+        console.error(`[CharacterVisual] Fallo instanciando ${this.modelKey}`, err);
+      });
+  }
 
-    const buckle = add(MeshBuilder.CreateBox(key + 'Buckle', { width: 0.16, height: 0.14, depth: 0.06 }, scene));
-    buckle.position.set(0, 0.82, 0.25);
-    buckle.material = accentMat;
+  private buildOverlays(key: string, worldH: number) {
+    const labelW = Math.max(2.6, Math.min(6.5, worldH * 1.9));
+    const labelH = labelW * 0.1875;
+    this.labelTex = new DynamicTexture(key + '_labelTex', { width: 512, height: 96 }, this.scene, true);
+    this.labelTex.hasAlpha = true;
+    this.labelPlane = MeshBuilder.CreatePlane(key + '_labelPlane', { width: labelW, height: labelH }, this.scene);
+    this.labelPlane.parent = this.root;
+    this.labelPlane.position.y = this.labelY + (this.appearance.kind !== 'npc' ? 0.22 : 0);
+    this.labelPlane.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    this.labelPlane.isPickable = false;
+    this.labelPlane.metadata = null;
+    const lmat = new StandardMaterial(key + '_labelMat', this.scene);
+    lmat.diffuseTexture = this.labelTex;
+    lmat.opacityTexture = this.labelTex;
+    lmat.disableLighting = true;
+    lmat.emissiveColor = new Color3(1, 1, 1);
+    lmat.specularColor = Color3.Black();
+    lmat.backFaceCulling = false;
+    this.labelPlane.material = lmat;
 
-    for (const sx of [-1, 1]) {
-      const pauldron = add(MeshBuilder.CreateSphere(key + 'Pauldron' + sx, { diameter: 0.34, segments: 8 }, scene), true);
-      pauldron.position.set(sx * 0.42, 1.48, 0);
-      pauldron.scaling.set(1, 0.75, 1);
-      pauldron.material = trimMat;
-    }
-
-    this.head = add(MeshBuilder.CreateSphere(key + 'Head', { diameter: 0.44, segments: 10 }, scene), true);
-    this.head.position.y = 1.78;
-    this.head.material = skinMat;
-
-    const helm = add(MeshBuilder.CreateSphere(key + 'Helm', { diameter: 0.5, segments: 10, slice: 0.62 }, scene), true);
-    helm.position.y = 1.87;
-    helm.material = armorMat;
-    const visor = add(MeshBuilder.CreateBox(key + 'Visor', { width: 0.42, height: 0.12, depth: 0.14 }, scene));
-    visor.position.set(0, 1.77, 0.21);
-    visor.material = armorMat;
-    const crest = add(MeshBuilder.CreateBox(key + 'Crest', { width: 0.1, height: 0.24, depth: 0.44 }, scene));
-    crest.position.set(0, 2.13, -0.04);
-    crest.material = clothMat;
-
-    this.armL = new TransformNode(key + 'ArmL', scene);
-    this.armL.parent = this.root;
-    this.armL.position.set(-0.44, 1.4, 0);
-    this.armR = new TransformNode(key + 'ArmR', scene);
-    this.armR.parent = this.root;
-    this.armR.position.set(0.44, 1.4, 0);
-    for (const [side, node] of [['L', this.armL], ['R', this.armR]] as const) {
-      const arm = MeshBuilder.CreateBox(key + 'Arm' + side, { width: 0.2, height: 0.58, depth: 0.2 }, scene);
-      arm.position.y = -0.29;
-      arm.material = armorMat;
-      arm.parent = node;
-      const gauntlet = MeshBuilder.CreateBox(key + 'Gauntlet' + side, { width: 0.22, height: 0.18, depth: 0.22 }, scene);
-      gauntlet.position.y = -0.58;
-      gauntlet.material = darkMat;
-      gauntlet.parent = node;
-      casters.push(arm);
-    }
-
-    this.legL = new TransformNode(key + 'LegL', scene);
-    this.legL.parent = this.root;
-    this.legL.position.set(-0.16, 0.74, 0);
-    this.legR = new TransformNode(key + 'LegR', scene);
-    this.legR.parent = this.root;
-    this.legR.position.set(0.16, 0.74, 0);
-    for (const [side, node] of [['L', this.legL], ['R', this.legR]] as const) {
-      const leg = MeshBuilder.CreateBox(key + 'Leg' + side, { width: 0.22, height: 0.64, depth: 0.24 }, scene);
-      leg.position.y = -0.32;
-      leg.material = darkMat;
-      leg.parent = node;
-      const greave = MeshBuilder.CreateBox(key + 'Greave' + side, { width: 0.24, height: 0.3, depth: 0.26 }, scene);
-      greave.position.y = -0.52;
-      greave.material = trimMat;
-      greave.parent = node;
-      const boot = MeshBuilder.CreateBox(key + 'Boot' + side, { width: 0.24, height: 0.14, depth: 0.34 }, scene);
-      boot.position.set(0, -0.68, 0.05);
-      boot.material = darkMat;
-      boot.parent = node;
-      casters.push(leg);
-    }
-
-    if (appearance.classId === 'caballero' || appearance.npcType === 'guardia' || appearance.npcType === 'herrero') {
-      const blade = MeshBuilder.CreateBox(key + 'SwordBlade', { width: 0.1, height: 1.05, depth: 0.16 }, scene);
-      blade.position.set(0, -0.82, 0.24);
-      blade.material = trimMat;
-      blade.parent = this.armR;
-      const guard = MeshBuilder.CreateBox(key + 'SwordGuard', { width: 0.42, height: 0.08, depth: 0.1 }, scene);
-      guard.position.set(0, -0.34, 0.24);
-      guard.material = accentMat;
-      guard.parent = this.armR;
-      const hilt = MeshBuilder.CreateBox(key + 'SwordHilt', { width: 0.1, height: 0.28, depth: 0.1 }, scene);
-      hilt.position.set(0, -0.2, 0.24);
-      hilt.material = darkMat;
-      hilt.parent = this.armR;
-      casters.push(blade);
-
-      const shield = MeshBuilder.CreateCylinder(key + 'Shield', { diameter: 0.66, height: 0.1, tessellation: 8 }, scene);
-      shield.rotation.z = Math.PI / 2;
-      shield.position.set(-0.14, -0.44, 0.16);
-      shield.material = clothMat;
-      shield.parent = this.armL;
-      const boss = MeshBuilder.CreateSphere(key + 'ShieldBoss', { diameter: 0.2, segments: 8 }, scene);
-      boss.position.set(-0.2, -0.44, 0.16);
-      boss.material = accentMat;
-      boss.parent = this.armL;
-      casters.push(shield);
-
-      this.cape = add(MeshBuilder.CreateBox(key + 'Cape', { width: 0.68, height: 1.05, depth: 0.08 }, scene), true);
-      this.cape.position.set(0, 1.04, -0.28);
-      this.cape.material = clothMat;
-    } else if (appearance.classId === 'arcanista') {
-      const staff = MeshBuilder.CreateCylinder(key + 'Staff', { diameter: 0.08, height: 1.6, tessellation: 6 }, scene);
-      staff.position.set(0, -0.65, 0.24);
-      staff.material = darkMat;
-      staff.parent = this.armR;
-      const orb = MeshBuilder.CreateSphere(key + 'StaffOrb', { diameter: 0.28, segments: 8 }, scene);
-      orb.position.set(0, 0.22, 0.24);
-      orb.material = accentMat;
-      orb.parent = this.armR;
-      casters.push(staff);
-      this.cape = add(MeshBuilder.CreateBox(key + 'Cape', { width: 0.66, height: 1.0, depth: 0.08 }, scene), true);
-      this.cape.position.set(0, 1.06, -0.28);
-      this.cape.material = clothMat;
-    } else if (appearance.npcType === 'monster') {
-      for (const sx of [-1, 1]) {
-        const horn = MeshBuilder.CreateCylinder(key + 'Horn' + sx, { diameterTop: 0, diameterBottom: 0.14, height: 0.42, tessellation: 6 }, scene);
-        horn.position.set(sx * 0.2, 2.08, 0);
-        horn.rotation.z = -sx * 0.35;
-        horn.material = accentMat;
-        horn.parent = this.root;
-      }
-    } else {
-      const satchel = add(MeshBuilder.CreateBox(key + 'Satchel', { width: 0.36, height: 0.36, depth: 0.2 }, scene));
-      satchel.position.set(0.34, 0.92, -0.24);
-      satchel.material = darkMat;
-      this.cape = add(MeshBuilder.CreateBox(key + 'Cloak', { width: 0.62, height: 0.92, depth: 0.08 }, scene), true);
-      this.cape.position.set(0, 1.08, -0.27);
-      this.cape.material = clothMat;
-    }
-
-    this.shadowDisc = MeshBuilder.CreateDisc(key + 'Shadow', { radius: 0.55, tessellation: 16 }, scene);
-    this.shadowDisc.rotation.x = Math.PI / 2;
-    this.shadowDisc.position.y = 0.04;
-    const shadowMat = this.makeMat(key + 'ShadowMat', '#000000', 0, 0.32);
-    this.shadowDisc.material = shadowMat;
-    this.shadowDisc.parent = this.root;
-    this.shadowDisc.isPickable = false;
-
-    this.body = this.torso;
-    const pickMeta = { kind: appearance.kind, id: key.slice(2) };
-    for (const m of casters) {
-      m.metadata = pickMeta;
-      if (shadow) shadow.addShadowCaster(m);
-    }
-    for (const m of this.root.getChildMeshes()) m.metadata = pickMeta;
-
-    if (appearance.kind !== 'monster') {
-      this.labelTex = new DynamicTexture(key + 'Label', { width: 256, height: 64 }, scene, true);
-      this.labelTex.hasAlpha = true;
-      const lp = MeshBuilder.CreatePlane(key + 'LabelPlane', { width: 3.0, height: 0.75 }, scene);
-      lp.parent = this.root;
-      lp.position.y = 2.65;
-      lp.billboardMode = Mesh.BILLBOARDMODE_ALL;
-      const lm = this.makeMat(key + 'LabelMat', '#ffffff', 0);
-      lm.diffuseTexture = this.labelTex;
-      lm.opacityTexture = this.labelTex;
-      lm.disableLighting = true;
-      lm.emissiveColor = new Color3(1, 1, 1);
-      lp.material = lm;
-      lp.isPickable = false;
-      this.setLabel(appearance.name);
-
-      this.barTex = new DynamicTexture(key + 'Bar', { width: 256, height: 32 }, scene, true);
+    if (this.appearance.kind !== 'npc') {
+      const barW = Math.max(2.0, Math.min(4.6, worldH * 1.15));
+      const barH = barW * 0.125;
+      this.barTex = new DynamicTexture(key + '_barTex', { width: 256, height: 32 }, this.scene, true);
       this.barTex.hasAlpha = true;
-      const bp = MeshBuilder.CreatePlane(key + 'BarPlane', { width: 2.3, height: 0.29 }, scene);
-      bp.parent = this.root;
-      bp.position.y = 2.24;
-      bp.billboardMode = Mesh.BILLBOARDMODE_ALL;
-      const bm = this.makeMat(key + 'BarMat', '#ffffff', 0);
-      bm.diffuseTexture = this.barTex;
-      bm.opacityTexture = this.barTex;
-      bm.disableLighting = true;
-      bm.emissiveColor = new Color3(1, 1, 1);
-      bp.material = bm;
-      bp.isPickable = false;
-      this.setBar(appearance.level, 1, 1);
+      this.barPlane = MeshBuilder.CreatePlane(key + '_barPlane', { width: barW, height: barH }, this.scene);
+      this.barPlane.parent = this.root;
+      this.barPlane.position.y = this.labelY - 0.18;
+      this.barPlane.billboardMode = Mesh.BILLBOARDMODE_ALL;
+      this.barPlane.isPickable = false;
+      this.barPlane.metadata = null;
+      const bmat = new StandardMaterial(key + '_barMat', this.scene);
+      bmat.diffuseTexture = this.barTex;
+      bmat.opacityTexture = this.barTex;
+      bmat.disableLighting = true;
+      bmat.emissiveColor = new Color3(1, 1, 1);
+      bmat.specularColor = Color3.Black();
+      bmat.backFaceCulling = false;
+      this.barPlane.material = bmat;
     }
+
+    if (this.appearance.kind === 'monster' && (this.appearance.isTraining || this.appearance.isBoss)) {
+      const ringMat = new StandardMaterial(key + '_tagRingMat', this.scene);
+      const col = this.appearance.isBoss ? '#ff4d6d' : '#6fd6ff';
+      ringMat.diffuseColor = Color3.FromHexString(col);
+      ringMat.emissiveColor = Color3.FromHexString(col).scale(0.7);
+      ringMat.alpha = this.appearance.isBoss ? 0.85 : 0.45;
+      ringMat.disableLighting = true;
+      const ring = MeshBuilder.CreateTorus(key + '_tagRing', { diameter: Math.max(1.6, worldH * 0.95), thickness: 0.08, tessellation: 28 }, this.scene);
+      ring.parent = this.root;
+      ring.position.y = 0.05;
+      ring.material = ringMat;
+      ring.isPickable = false;
+      ring.metadata = null;
+      this.selfRing = ring;
+    } else if (this.appearance.kind === 'player' && this.appearance.isSelf) {
+      const ringMat = new StandardMaterial(key + '_selfRingMat', this.scene);
+      ringMat.diffuseColor = Color3.FromHexString('#ffd166');
+      ringMat.emissiveColor = Color3.FromHexString('#d4a437');
+      ringMat.alpha = 0.7;
+      ringMat.disableLighting = true;
+      const ring = MeshBuilder.CreateTorus(key + '_selfRing', { diameter: 1.85, thickness: 0.06, tessellation: 32 }, this.scene);
+      ring.parent = this.root;
+      ring.position.y = 0.05;
+      ring.material = ringMat;
+      ring.isPickable = false;
+      ring.metadata = null;
+      this.selfRing = ring;
+    }
+
+    this.renderLabel();
   }
 
-  private makeMat(name: string, hex: string, emissive = 0, alpha = 1): StandardMaterial {
-    const m = new StandardMaterial(name, this.scene);
-    m.diffuseColor = Color3.FromHexString(hex);
-    if (emissive > 0) m.emissiveColor = Color3.FromHexString(hex).scale(emissive);
-    if (alpha < 1) m.alpha = alpha;
-    this.ownedMaterials.push(m);
-    return m;
-  }
-
-  private setLabel(text: string) {
-    if (!this.labelTex || this.labelLast === text) return;
+  private renderLabel() {
+    if (!this.labelTex) return;
+    const prefix = this.appearance.isBoss ? '♛ ' : '';
+    const suffix = this.appearance.isTraining ? ' [Entreno]' : '';
+    const text = `${prefix}${this.appearance.name}${suffix}`.slice(0, 30);
+    if (this.labelLast === text) return;
     this.labelLast = text;
     const ctx = this.labelTex.getContext() as CanvasRenderingContext2D;
-    ctx.clearRect(0, 0, 256, 64);
-    ctx.font = 'bold 26px sans-serif';
+    ctx.clearRect(0, 0, 512, 96);
+    ctx.font = this.appearance.isBoss ? 'bold 32px Georgia, serif' : 'bold 28px sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-    ctx.strokeText(text.slice(0, 20), 128, 42);
-    ctx.fillStyle = '#f6f3e8';
-    ctx.fillText(text.slice(0, 20), 128, 42);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+    ctx.strokeText(text, 256, 48);
+    const color = this.appearance.isBoss
+      ? '#ffb36b'
+      : this.appearance.isTraining
+        ? '#8fe3ff'
+        : this.appearance.kind === 'npc'
+          ? '#f4d06f'
+          : this.appearance.kind === 'player'
+            ? (this.appearance.isSelf ? '#7ee787' : '#ffffff')
+            : '#ffd0d0';
+    ctx.fillStyle = color;
+    ctx.fillText(text, 256, 48);
+    ctx.font = '20px sans-serif';
+    const sub = this.appearance.kind === 'npc' ? 'NPC' : `Nv ${this.appearance.level}${this.appearance.isBoss ? ' · JEFE' : ''}`;
+    ctx.strokeText(sub, 256, 78, 440);
+    ctx.fillStyle = this.appearance.kind === 'npc' ? '#e8d9a0' : '#d9dee8';
+    ctx.fillText(sub, 256, 78, 440);
     this.labelTex.update();
   }
 
-  setBar(level: number, hp: number, maxHp: number) {
-    if (!this.barTex) return;
-    const text = `Nv ${level}  ${Math.ceil(hp)}/${maxHp}`;
-    if (this.barLast === text) return;
-    this.barLast = text;
-    const ctx = this.barTex.getContext() as CanvasRenderingContext2D;
-    const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
-    ctx.clearRect(0, 0, 256, 32);
-    ctx.fillStyle = 'rgba(0,0,0,0.75)';
-    ctx.fillRect(0, 0, 256, 32);
-    ctx.fillStyle = ratio > 0.35 ? '#39b54a' : '#e74c3c';
-    ctx.fillRect(2, 3, ratio * 252, 26);
-    ctx.font = 'bold 17px sans-serif';
-    ctx.fillStyle = '#fff';
-    ctx.textAlign = 'center';
-    ctx.fillText(text, 128, 22);
-    this.barTex.update();
+  setLevel(level: number) {
+    if (this.appearance.level === level) return;
+    this.appearance.level = level;
+    this.renderLabel();
+  }
+
+  private attachInstance(container: AssetContainer) {
+    const entries = container.instantiateModelsToScene(name => name, false, { doNotInstantiate: true });
+    this.modelNodes = entries.rootNodes;
+    for (const node of entries.rootNodes) {
+      node.parent = this.modelPivot;
+    }
+    this.skeletons = entries.skeletons;
+
+    const childMeshes = this.modelPivot.getChildMeshes().filter(m => m.getTotalVertices() > 0) as Mesh[];
+    this.modelMeshes = childMeshes;
+    for (const m of childMeshes) {
+      m.isPickable = true;
+      m.receiveShadows = true;
+      m.metadata = { ...this.pickMeta, glbPart: true };
+      if (m.material instanceof PBRMaterial) {
+        m.material.environmentIntensity = 1.25;
+        m.material.maxSimultaneousLights = 8;
+      }
+      this.shadow?.addShadowCaster(m);
+    }
+
+    for (const g of entries.animationGroups) {
+      this.ownedGroups.push(g);
+      const clean = g.name.split('|').pop() || g.name;
+      if (!this.groups.has(clean)) this.groups.set(clean, g);
+    }
+
+    this.body.isPickable = false;
+    this.body.setEnabled(false);
+    this.loaded = true;
+
+    const queued = this.pendingOneShot;
+    this.pendingOneShot = null;
+    if (queued && performance.now() - queued.requestedAt < 2500) {
+      this.playOneShot(queued.anim, { durationMs: queued.durationMs, speedRatio: queued.speedRatio, force: true });
+    } else {
+      this.playLoop(this.baseAnim, true);
+    }
+  }
+
+  private resolveGroup(name: string): AnimationGroup | undefined {
+    const chain = FALLBACKS[name] || [name, 'idle'];
+    for (const candidate of chain) {
+      const g = this.groups.get(candidate);
+      if (g) return g;
+    }
+    return this.groups.get('idle');
+  }
+
+  private groupDuration(g: AnimationGroup): number {
+    const anim = g.targetedAnimations[0]?.animation;
+    const fps = anim?.framePerSecond || 30;
+    return Math.max(0.05, (g.to - g.from) / fps);
+  }
+
+  private stopAllGroups(except?: AnimationGroup) {
+    for (const g of this.ownedGroups) {
+      if (g !== except && g.isPlaying) g.stop();
+    }
+  }
+
+  private playLoop(name: string, force = false): boolean {
+    if (this.disposed || !this.loaded) {
+      this.baseAnim = name;
+      return false;
+    }
+    if (this.isDead && !force) {
+      this.baseAnim = name;
+      return false;
+    }
+    const g = this.resolveGroup(name);
+    if (!g) return false;
+    this.baseAnim = name;
+    if (this.activeGroup === g && this.activeGroupIsLoop && g.isPlaying) {
+      this.activeGroup.speedRatio = name === 'run' ? 1.15 : 1;
+      return true;
+    }
+    this.stopAllGroups(g);
+    const ratio = name === 'run' ? 1.15 : 1;
+    g.start(true, ratio);
+    this.activeGroup = g;
+    this.activeGroupIsLoop = true;
+    this.activePriority = 0;
+    this.oneShotTimer = 0;
+    return true;
+  }
+
+  playOneShot(anim: CharacterAnim | string, opts: { durationMs?: number; speedRatio?: number; force?: boolean } = {}): boolean {
+    if (this.disposed) return false;
+    const normalized = (anim || 'attack') as CharacterAnim;
+    if (!this.loaded) {
+      this.pendingOneShot = { anim: normalized, ...opts, requestedAt: performance.now() };
+      if (normalized === 'death') {
+        this.isDead = true;
+        this.baseAnim = 'death';
+      }
+      return true;
+    }
+
+    const priority = ONE_SHOT_PRIORITY[normalized] ?? 50;
+    const activeName = this.activeGroup?.name || '';
+    if (!opts.force && this.activeGroup && !this.activeGroupIsLoop) {
+      if (this.isDead || activeName === 'death') return false;
+      if (priority < this.activePriority) return false;
+      if (priority === this.activePriority && normalized === 'hit' && activeName !== 'hit') return false;
+    }
+
+    const g = this.resolveGroup(normalized);
+    if (!g) return false;
+
+    if (LOOP_ANIMS.has(g.name) && !LOOP_ANIMS.has(normalized)) {
+      this.stopAllGroups(g);
+      g.start(true, 1);
+      this.activeGroup = g;
+      this.activeGroupIsLoop = true;
+      this.activePriority = 0;
+      return true;
+    }
+
+    const clipSec = this.groupDuration(g);
+    let ratio = opts.speedRatio ?? (normalized === 'hit' ? 1.1 : 1.15);
+    if (opts.durationMs && opts.durationMs > 0) {
+      ratio = clipSec / Math.max(0.08, opts.durationMs / 1000);
+    }
+    ratio = Math.max(0.65, Math.min(2.4, ratio));
+
+    this.stopAllGroups(g);
+    g.stop();
+    g.start(false, ratio);
+    this.activeGroup = g;
+    this.activeGroupIsLoop = false;
+    this.activePriority = priority;
+    this.oneShotTimer = Math.max(0.08, clipSec / ratio - 0.04);
+
+    if (normalized === 'death') {
+      this.isDead = true;
+      this.baseAnim = 'death';
+      this.oneShotTimer = 0;
+    }
+    return true;
+  }
+
+  setSelected(selected: boolean) {
+    if (this.disposed) return;
+    if (selected && !this.selectRing) {
+      const mat = new StandardMaterial(this.root.name + '_selectMat', this.scene);
+      mat.diffuseColor = Color3.FromHexString('#ffd700');
+      mat.emissiveColor = Color3.FromHexString('#ffcf40');
+      mat.alpha = 0.85;
+      mat.disableLighting = true;
+      const ring = MeshBuilder.CreateTorus(this.root.name + '_selectRing', { diameter: 2.1 * Math.min(2.5, this.displayScale), thickness: 0.09, tessellation: 32 }, this.scene);
+      ring.parent = this.root;
+      ring.position.y = 0.07;
+      ring.material = mat;
+      ring.isPickable = false;
+      ring.metadata = null;
+      this.selectRing = ring;
+    } else if (!selected && this.selectRing) {
+      const ring = this.selectRing;
+      this.selectRing = undefined;
+      ring.material?.dispose(false, true);
+      ring.dispose(false, true);
+    }
+  }
+
+  setAnimation(anim: CharacterAnim | string) {
+    if (this.disposed) return;
+    if (anim === 'death') {
+      if (!this.isDead) this.playOneShot('death', { speedRatio: 1 });
+      return;
+    }
+    if (LOOP_ANIMS.has(anim)) {
+      if (this.isDead || this.activeGroup?.name === 'death') {
+        this.isDead = false;
+        this.playLoop(anim);
+        return;
+      }
+      this.baseAnim = anim;
+      if (!this.activeGroup || this.activeGroupIsLoop || !this.activeGroup.isPlaying) {
+        if (!this.isDead) this.playLoop(anim);
+      }
+      return;
+    }
+    if (this.isDead) return;
+    this.playOneShot(anim as CharacterAnim);
   }
 
   setDirection(angle: number) {
-    this.root.rotation.y = -angle + Math.PI / 2;
+    this.root.rotation.y = Math.PI / 2 - angle;
   }
 
-  setAnimation(anim: CharacterAnim) {
-    if (this.anim !== anim) { this.anim = anim; this.phase = 0; }
+  setBar(level: number, hp: number, maxHp: number, color?: string) {
+    if (!this.barTex) return;
+    if (this.appearance.level !== level) this.setLevel(level);
+    const text = `${Math.ceil(Math.max(0, hp))}/${maxHp}`;
+    const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+    const key = `${text}|${ratio.toFixed(3)}|${color || ''}|${level}`;
+    if (this.barLast === key) return;
+    this.barLast = key;
+    const ctx = this.barTex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, 256, 32);
+    ctx.fillStyle = 'rgba(8,10,16,0.82)';
+    ctx.fillRect(0, 0, 256, 32);
+    const fill = color || (this.appearance.kind === 'monster' ? '#d94141' : ratio > 0.3 ? '#35c759' : '#e74c3c');
+    ctx.fillStyle = fill;
+    ctx.fillRect(2, 3, Math.round(252 * ratio), 26);
+    ctx.strokeStyle = 'rgba(255,220,130,0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, 254, 30);
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeText(`${this.appearance.kind === 'player' ? 'Nv ' + level + ' · ' : ''}${text}`, 128, 22);
+    ctx.fillText(`${this.appearance.kind === 'player' ? 'Nv ' + level + ' · ' : ''}${text}`, 128, 22);
+    this.barTex.update();
+  }
+
+  isLoaded(): boolean {
+    return this.loaded;
+  }
+
+  isOneShotPlaying(): boolean {
+    return !this.activeGroupIsLoop && !!this.activeGroup?.isPlaying;
+  }
+
+  getCurrentAnim(): string {
+    return this.activeGroup?.name || this.baseAnim;
+  }
+
+  getPlayingGroupCount(): number {
+    return this.ownedGroups.filter(g => g.isPlaying).length;
+  }
+
+  getModelMeshes(): Mesh[] {
+    return this.modelMeshes;
+  }
+
+  getSkeletonIds(): number[] {
+    return this.skeletons.map(s => s.uniqueId);
+  }
+
+  getArmatureNodeIds(): number[] {
+    return this.modelNodes.map(n => n.uniqueId);
+  }
+
+  getBoneNames(): string[] {
+    const names: string[] = [];
+    for (const s of this.skeletons) for (const b of s.bones) names.push(b.name);
+    return names;
+  }
+
+  getBonePosition(fragment: string): [number, number, number] | null {
+    const q = fragment.toLowerCase();
+    for (const s of this.skeletons) {
+      const bone = s.bones.find(b => b.name.toLowerCase().includes(q));
+      if (bone) {
+        const p = bone.getAbsolutePosition();
+        return [p.x, p.y, p.z];
+      }
+    }
+    const node = this.modelPivot.getDescendants(false).find(n => n.name.toLowerCase().includes(q));
+    if (node) {
+      const p = (node as TransformNode).getAbsolutePosition();
+      return [p.x, p.y, p.z];
+    }
+    return null;
   }
 
   update(dt: number) {
-    const speed = this.anim === 'run' ? 13 : this.anim === 'walk' ? 8 : 1.6;
-    this.phase += dt * speed;
-    if (this.anim === 'idle') {
-      const bob = Math.sin(this.phase) * 0.025;
-      this.torso.position.y = 1.18 + bob;
-      this.head.position.y = 1.78 + bob;
-      this.armL.rotation.x = Math.sin(this.phase) * 0.05;
-      this.armR.rotation.x = -Math.sin(this.phase) * 0.05;
-      this.legL.rotation.x = 0;
-      this.legR.rotation.x = 0;
-      this.torso.rotation.x = 0;
-      if (this.cape) this.cape.rotation.x = Math.sin(this.phase * 0.6) * 0.04;
-      return;
+    if (this.disposed || !this.loaded) return;
+    if (!this.activeGroupIsLoop && !this.isDead) {
+      this.oneShotTimer -= dt;
+      if (this.oneShotTimer <= 0 || !this.activeGroup || !this.activeGroup.isPlaying) {
+        this.playLoop(this.baseAnim, true);
+      }
     }
-    const amp = this.anim === 'run' ? 0.85 : 0.55;
-    const swing = Math.sin(this.phase) * amp;
-    this.torso.position.y = 1.18 + Math.abs(Math.sin(this.phase)) * 0.06;
-    this.head.position.y = 1.78 + Math.abs(Math.sin(this.phase)) * 0.06;
-    this.armL.rotation.x = swing;
-    this.armR.rotation.x = -swing;
-    this.legL.rotation.x = -swing;
-    this.legR.rotation.x = swing;
-    this.torso.rotation.x = this.anim === 'run' ? 0.18 : 0.06;
-    if (this.cape) this.cape.rotation.x = this.anim === 'run' ? 0.35 : 0.15;
+    if (this.activeGroupIsLoop && !this.isDead) {
+      const g = this.resolveGroup(this.baseAnim);
+      if (g && this.activeGroup !== g) this.playLoop(this.baseAnim);
+    }
+    if (this.appearance.kind === 'player' && this.appearance.isSelf) {
+      const cam = this.scene.activeCamera;
+      const bob = 1 + Math.sin(performance.now() * 0.004) * 0.04;
+      if (this.selfRing && cam) this.selfRing.scaling.setAll(bob);
+    }
   }
 
   dispose() {
-    this.root.dispose(false, true);
-    for (const m of this.ownedMaterials) m.dispose();
+    if (this.disposed) return;
+    this.disposed = true;
+    this.loaded = false;
+    for (const g of this.ownedGroups) {
+      try { g.dispose(); } catch {}
+    }
+    this.ownedGroups = [];
+    this.groups.clear();
+    for (const s of this.skeletons) {
+      try { s.dispose(); } catch {}
+    }
+    this.skeletons = [];
+    for (const node of [...this.modelNodes].reverse()) {
+      try { node.dispose(false, false); } catch {}
+    }
+    this.modelNodes = [];
+    this.modelMeshes = [];
+    this.activeGroup = null;
+
     this.labelTex?.dispose();
     this.barTex?.dispose();
+    if (this.labelPlane) {
+      this.labelPlane.material?.dispose(false, true);
+      this.labelPlane.dispose(false, false);
+    }
+    if (this.barPlane) {
+      this.barPlane.material?.dispose(false, true);
+      this.barPlane.dispose(false, false);
+    }
+    if (this.selfRing) {
+      this.selfRing.material?.dispose(false, true);
+      this.selfRing.dispose(false, false);
+    }
+    if (this.selectRing) {
+      this.selectRing.material?.dispose(false, true);
+      this.selectRing.dispose(false, false);
+    }
+    this.body.dispose(false, false);
+    this.modelPivot.dispose(true, false);
+    this.root.dispose(true, false);
   }
 }
