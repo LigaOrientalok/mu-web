@@ -59,6 +59,7 @@ interface VisualEntry {
 }
 
 interface RecentCombatEvent {
+  seq: number;
   id: string;
   type: string;
   name: string;
@@ -91,6 +92,7 @@ export class GameScene {
   private glow: GlowLayer;
   private envTexture: CubeTexture;
   private quality: QualityLevel = 'high';
+  private lodAcc = 0;
   private visuals = new Map<string, VisualEntry>();
   private keys = new Set<string>();
   private lastMoveSent = 0;
@@ -112,6 +114,7 @@ export class GameScene {
   private selectedTargetId: string | null = null;
   private lastSnap: SceneSnapshot | null = null;
   private recentEvents: RecentCombatEvent[] = [];
+  private eventSeq = 0;
 
   constructor(canvas: HTMLCanvasElement, map: MapDef, callbacks: {
     onMove: (x: number, z: number, run: boolean) => void;
@@ -138,7 +141,7 @@ export class GameScene {
       engineVersion: Engine.Version,
     });
 
-    this.engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true }, true);
+    this.engine = new Engine(canvas, false, { preserveDrawingBuffer: false, stencil: false, antialias: false }, true);
     this.scene = new Scene(this.engine);
     this.envTexture = CubeTexture.CreateFromPrefilteredData('/env/environmentSpecular.env', this.scene);
     this.scene.environmentTexture = this.envTexture;
@@ -243,16 +246,29 @@ export class GameScene {
   setQuality(q: QualityLevel) {
     this.quality = q;
     this.vfx.setQuality(q);
+    document.body.dataset.quality = q;
     if (q === 'low') {
       this.engine.setHardwareScalingLevel(1.35);
       this.glow.intensity = 0;
+      this.glow.isEnabled = false;
+      if (this.scene.shadowsEnabled) this.scene.shadowsEnabled = false;
     } else if (q === 'medium') {
       this.engine.setHardwareScalingLevel(1.1);
       this.glow.intensity = 0.55;
+      this.glow.isEnabled = true;
+      if (!this.scene.shadowsEnabled) this.scene.shadowsEnabled = true;
     } else {
       this.engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 1.5));
       this.glow.intensity = 0.8;
+      this.glow.isEnabled = true;
+      if (!this.scene.shadowsEnabled) this.scene.shadowsEnabled = true;
     }
+    for (const m of this.scene.materials) {
+      if ((m as any).getClassName?.() === 'PBRMaterial') {
+        (m as any).maxSimultaneousLights = q === 'low' ? 2 : 8;
+      }
+    }
+    if (q !== 'low') this.restoreVisualLod();
     this.resize();
   }
 
@@ -352,6 +368,7 @@ export class GameScene {
   handleCombatEvent(ev: CombatEvent) {
     if (this.disposed) return;
     this.recentEvents.push({
+      seq: ++this.eventSeq,
       id: ev.id, type: ev.type, name: ev.name, skillId: ev.skillId || null, training: !!ev.training,
       element: ev.element, delivery: ev.delivery,
       sourceId: ev.sourceId, sourceKind: ev.sourceKind, castId: ev.castId,
@@ -363,14 +380,20 @@ export class GameScene {
       })),
       receivedAt: performance.now(),
     });
-    if (this.recentEvents.length > 160) this.recentEvents.splice(0, this.recentEvents.length - 160);
+    if (this.recentEvents.length > 2000) this.recentEvents.splice(0, this.recentEvents.length - 2000);
+
+    const camT = this.rig.camera.target;
+    const cullR = Math.max(28, this.rig.getOrthoSize() * 2.2);
+    const nearView = (x?: number, z?: number) => Math.hypot((x ?? camT.x) - camT.x, (z ?? camT.z) - camT.z) <= cullR;
+    const isKeyEvent = ev.sourceKind === 'player' || ev.type === 'boss_telegraph' || ev.type === 'respawn' || ev.name === 'Cataclismo del Umbral';
 
     const srcVisual = ev.sourceKind === 'monster'
       ? this.visuals.get('m:' + ev.sourceId)
       : this.visuals.get('p:' + ev.sourceId);
     const srcChar = srcVisual?.char;
+    const animInRange = isKeyEvent || nearView(ev.fromX, ev.fromZ);
 
-    if (srcChar) {
+    if (srcChar && animInRange) {
       if (ev.type === 'cast') {
         srcChar.playOneShot(ev.anim as CharacterAnim, { durationMs: Math.max(380, ev.impactDelayMs) });
       } else if (ev.type === 'basic_attack') {
@@ -382,7 +405,7 @@ export class GameScene {
       }
     }
 
-    if (ev.type === 'impact') {
+    if (ev.type === 'impact' && (isKeyEvent || nearView(ev.toX, ev.toZ))) {
       for (const h of ev.hits) {
         const tv = this.visuals.get((h.targetKind === 'monster' ? 'm:' : 'p:') + h.targetId)?.char;
         if (!tv) continue;
@@ -391,7 +414,9 @@ export class GameScene {
       }
     }
 
-    this.vfx.handleEvent(ev);
+    if (isKeyEvent || nearView(ev.toX ?? ev.fromX, ev.toZ ?? ev.fromZ)) {
+      this.vfx.handleEvent(ev);
+    }
   }
 
   sync(snap: SceneSnapshot) {
@@ -463,6 +488,10 @@ export class GameScene {
       else v.root.dispose(false, true);
       this.visuals.delete(id);
     }
+
+    this.vfx.syncShields(snap.players.map(p => ({
+      id: p.id, shieldRatio: p.shieldRatio || 0, x: p.x, z: p.z, dead: p.dead,
+    })));
   }
 
   private ensurePlayer(p: SceneStatePlayer): VisualEntry {
@@ -516,9 +545,10 @@ export class GameScene {
 
   update(dt: number) {
     if (this.disposed) return;
-    const step = Math.min(0.1, Math.max(0, dt));
-    this.elapsed += step;
-    this.fpsTimer += step;
+    const realDt = Math.max(0, Math.min(2, dt));
+    const step = Math.min(0.1, realDt);
+    this.elapsed += realDt;
+    this.fpsTimer += realDt;
     if (this.fpsTimer >= 1) { this.fps = Math.round(this.frames / this.fpsTimer); this.fpsTimer = 0; }
 
     const me = this.visuals.get('p:' + this.myId);
@@ -544,7 +574,7 @@ export class GameScene {
       }
     }
 
-    const k = Math.min(1, step * 12);
+    const k = Math.min(1, realDt * 12);
     for (const [key, v] of this.visuals) {
       if (v.isDead) {
         v.root.position.x = v.target.x;
@@ -556,7 +586,7 @@ export class GameScene {
       while (delta > Math.PI) delta -= Math.PI * 2;
       while (delta < -Math.PI) delta += Math.PI * 2;
       v.root.rotation.y += delta * k;
-      v.char?.update(step);
+      v.char?.update(Math.min(1, realDt));
       if (!v.char && key.startsWith('d:')) {
         v.root.rotation.y += step * 1.5;
       }
@@ -568,10 +598,44 @@ export class GameScene {
       })));
     }
 
-    this.vfx.update(step);
-    this.world.update(step, this.elapsed);
-    this.destMarker.update(step);
-    if (me) this.rig.follow(me.root.position, step);
+    this.lodAcc += realDt;
+    if (this.lodAcc >= 0.22) {
+      this.lodAcc = 0;
+      this.updateVisualLod();
+    }
+    this.vfx.update(realDt);
+    this.world.update(Math.min(0.25, realDt), this.elapsed);
+    this.destMarker.update(Math.min(0.5, realDt));
+    if (me) this.rig.follow(me.root.position, realDt);
+  }
+
+  private restoreVisualLod() {
+    for (const [key, v] of this.visuals.entries()) {
+      if (!key.startsWith('m:')) continue;
+      const meshes = v.char?.root.getChildMeshes() ?? v.root.getChildMeshes();
+      for (const cm of meshes) {
+        if (cm.skeleton || cm.name.endsWith('_labelPlane') || cm.name.endsWith('_barPlane')) cm.isVisible = true;
+      }
+    }
+  }
+
+  private updateVisualLod() {
+    if (this.quality !== 'low') return;
+    const ct = this.rig.camera.target;
+    const maxR = 16;
+    for (const [key, v] of this.visuals.entries()) {
+      if (!key.startsWith('m:')) continue;
+      const id = key.slice(2);
+      const d = Math.hypot(v.root.position.x - ct.x, v.root.position.z - ct.z);
+      const show = d <= maxR || id === this.selectedTargetId;
+      const meshes = v.char?.root.getChildMeshes() ?? v.root.getChildMeshes();
+      for (const cm of meshes) {
+        if (cm.skeleton || cm.name.endsWith('_labelPlane') || cm.name.endsWith('_barPlane')) cm.isVisible = show;
+      }
+    }
+    for (const m of this.scene.materials) {
+      if ((m as any).getClassName?.() === 'PBRMaterial') (m as any).maxSimultaneousLights = 2;
+    }
   }
 
   getMinimapData(): MinimapData {
@@ -615,11 +679,7 @@ export class GameScene {
         isOneShot: c.isOneShotPlaying(),
         isDead: !!v.isDead,
         playingGroups: c.getPlayingGroupCount(),
-        modelMeshes: c.getModelMeshes().map(m => ({
-          name: m.name, uniqueId: m.uniqueId, vertices: m.getTotalVertices(),
-          hasSkeleton: !!m.skeleton, isPickable: m.isPickable, metadataKind: m.metadata?.kind,
-          materialName: m.material?.name || '',
-        })),
+        modelMeshes: c.getModelMeshesInfo(),
         skeletonIds: c.getSkeletonIds(),
         armatureIds: c.getArmatureNodeIds(),
         boneNamesCount: allNames.length,
@@ -652,7 +712,7 @@ export class GameScene {
       characters,
       vfx: this.vfx.getDebugInfo(),
       lightsCount: this.scene.lights.length,
-      recentEvents: this.recentEvents.slice(-90),
+      recentEvents: this.recentEvents.slice(-300),
     };
   }
 

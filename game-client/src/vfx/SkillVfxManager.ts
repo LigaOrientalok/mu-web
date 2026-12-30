@@ -40,6 +40,7 @@ interface EffectInstance {
   duration: number;
   scope: Scope;
   tick?: (age: number, dt: number, t: number) => boolean | void;
+  expiredOnce?: boolean;
 }
 
 interface ScheduledCall {
@@ -96,13 +97,22 @@ export class SkillVfxManager {
   private get particleFactor(): number {
     return this.quality === 'low' ? 0.35 : this.quality === 'medium' ? 0.7 : 1;
   }
+  private get lod() {
+    const low = this.quality === 'low';
+    return {
+      ringTess: low ? 18 : 40, ring2Tess: low ? 14 : 32, castRingTess: low ? 20 : 40, castInnerTess: low ? 16 : 32,
+      teleDiscTess: low ? 24 : 48, teleOuterTess: low ? 24 : 56, teleInnerTess: low ? 20 : 48,
+      sphereSeg: low ? 6 : 10, sparkSeg: low ? 4 : 6, blastSeg: low ? 8 : 14, shieldSeg: low ? 10 : 18, shieldHitSeg: low ? 6 : 12,
+      respTess: low ? 12 : 20, domeSeg: low ? 10 : 18, ringTessShield: low ? 18 : 36, maxSparks: low ? 10 : 999,
+    };
+  }
 
   private get maxDynamicLights(): number {
     return this.quality === 'low' ? 0 : this.quality === 'medium' ? 3 : 6;
   }
 
   private get maxEffects(): number {
-    return this.quality === 'low' ? 35 : this.quality === 'medium' ? 70 : 120;
+    return this.quality === 'low' ? 20 : this.quality === 'medium' ? 70 : 120;
   }
 
   private mat(scope: Scope, name: string, hex: string, alpha = 1, additive = false): StandardMaterial {
@@ -278,10 +288,10 @@ export class SkillVfxManager {
     const scope = newScope();
     const pal = PALETTES[ev.element] || PALETTES.physical;
     const mat = this.mat(scope, 'castCircleMat', pal.mid, 0.9, true);
-    const ring = MeshBuilder.CreateTorus('castCircleRing', { diameter: 2.7, thickness: 0.1, tessellation: 40 }, this.scene);
+    const ring = MeshBuilder.CreateTorus('castCircleRing', { diameter: 2.7, thickness: 0.1, tessellation: this.lod.castRingTess }, this.scene);
     ring.position.set(ev.fromX, 0.09, ev.fromZ);
     this.trackMesh(scope, ring, mat);
-    const inner = MeshBuilder.CreateTorus('castCircleInner', { diameter: 1.8, thickness: 0.07, tessellation: 32 }, this.scene);
+    const inner = MeshBuilder.CreateTorus('castCircleInner', { diameter: 1.8, thickness: 0.07, tessellation: this.lod.castInnerTess }, this.scene);
     inner.position.set(ev.fromX, 0.1, ev.fromZ);
     this.trackMesh(scope, inner, mat);
 
@@ -319,16 +329,16 @@ export class SkillVfxManager {
     fillMat.alphaMode = Engine.ALPHA_COMBINE;
     const lineMat = this.mat(scope, 'teleLineMat', isBoss ? '#ff4d6d' : hex, 0.85, true);
 
-    const disc = MeshBuilder.CreateDisc('teleDisc', { radius: r, tessellation: 48 }, this.scene);
+    const disc = MeshBuilder.CreateDisc('teleDisc', { radius: r, tessellation: this.lod.teleDiscTess }, this.scene);
     disc.rotation.x = Math.PI / 2;
     disc.position.set(ev.toX, 0.07, ev.toZ);
     this.trackMesh(scope, disc, fillMat);
 
-    const outer = MeshBuilder.CreateTorus('teleOuter', { diameter: r * 2, thickness: isBoss ? 0.2 : 0.14, tessellation: 56 }, this.scene);
+    const outer = MeshBuilder.CreateTorus('teleOuter', { diameter: r * 2, thickness: isBoss ? 0.2 : 0.14, tessellation: this.lod.teleOuterTess }, this.scene);
     outer.position.set(ev.toX, 0.1, ev.toZ);
     this.trackMesh(scope, outer, lineMat);
 
-    const inner = MeshBuilder.CreateTorus('teleInner', { diameter: r * 1.45, thickness: 0.09, tessellation: 48 }, this.scene);
+    const inner = MeshBuilder.CreateTorus('teleInner', { diameter: r * 1.45, thickness: 0.09, tessellation: this.lod.teleInnerTess }, this.scene);
     inner.position.set(ev.toX, 0.11, ev.toZ);
     this.trackMesh(scope, inner, lineMat);
 
@@ -406,10 +416,10 @@ export class SkillVfxManager {
       head.parent = root;
       this.trackMesh(scope, head, coreMat);
     } else {
-      const orb = MeshBuilder.CreateSphere('projOrb', { diameter: 0.72 * opts.scale, segments: 10 }, this.scene);
+      const orb = MeshBuilder.CreateSphere('projOrb', { diameter: 0.72 * opts.scale, segments: this.lod.sphereSeg }, this.scene);
       orb.parent = root;
       this.trackMesh(scope, orb, coreMat);
-      const halo = MeshBuilder.CreateSphere('projHalo', { diameter: 1.15 * opts.scale, segments: 10 }, this.scene);
+      const halo = MeshBuilder.CreateSphere('projHalo', { diameter: 1.15 * opts.scale, segments: this.lod.sphereSeg }, this.scene);
       halo.parent = root;
       this.trackMesh(scope, halo, midMat);
     }
@@ -419,7 +429,7 @@ export class SkillVfxManager {
     for (let i = 0; i < trailCount; i++) {
       const f = 1 - i / (trailCount + 1);
       const tm = this.mat(scope, 'trailMat' + i, pal.glow, 0.65 * f, true);
-      const s = MeshBuilder.CreateSphere('trail' + i, { diameter: 0.5 * opts.scale * f, segments: 6 }, this.scene);
+      const s = MeshBuilder.CreateSphere('trail' + i, { diameter: 0.5 * opts.scale * f, segments: this.lod.sparkSeg }, this.scene);
       this.trackMesh(scope, s, tm);
       trailMeshes.push(s);
     }
@@ -591,10 +601,10 @@ export class SkillVfxManager {
     const pal = PALETTES[element] || PALETTES.physical;
     const scope = newScope();
     const mat = this.mat(scope, 'ringMat', pal.mid, 0.9, true);
-    const ring = MeshBuilder.CreateTorus('shockRing', { diameter: 2, thickness: 0.11, tessellation: 40 }, this.scene);
+    const ring = MeshBuilder.CreateTorus('shockRing', { diameter: 2, thickness: 0.11, tessellation: this.lod.ringTess }, this.scene);
     ring.position.set(x, 0.12, z);
     this.trackMesh(scope, ring, mat);
-    const ring2 = MeshBuilder.CreateTorus('shockRing2', { diameter: 1.4, thickness: 0.07, tessellation: 32 }, this.scene);
+    const ring2 = MeshBuilder.CreateTorus('shockRing2', { diameter: 1.4, thickness: 0.07, tessellation: this.lod.ring2Tess }, this.scene);
     ring2.position.set(x, 0.14, z);
     this.trackMesh(scope, ring2, mat);
 
@@ -620,10 +630,11 @@ export class SkillVfxManager {
     const scope = newScope();
     const mat = this.mat(scope, 'sparkMat', pal.core, 1, true);
     const parts: { mesh: Mesh; vx: number; vy: number; vz: number }[] = [];
-    for (let i = 0; i < count; i++) {
+    const n = Math.min(count, this.lod.maxSparks);
+    for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = speed * (0.4 + Math.random() * 0.7);
-      const m = MeshBuilder.CreateSphere('spark', { diameter: 0.22 + Math.random() * 0.16, segments: 6 }, this.scene);
+      const m = MeshBuilder.CreateSphere('spark', { diameter: 0.22 + Math.random() * 0.16, segments: this.lod.sparkSeg }, this.scene);
       m.position.set(x, y, z);
       this.trackMesh(scope, m, mat);
       parts.push({ mesh: m, vx: Math.cos(a) * sp, vy: 2.5 + Math.random() * sp * 0.8, vz: Math.sin(a) * sp });
@@ -652,10 +663,10 @@ export class SkillVfxManager {
     const scope = newScope();
     const coreMat = this.mat(scope, 'blastCoreMat', pal.core, 0.95, true);
     const glowMat = this.mat(scope, 'blastGlowMat', pal.mid, 0.7, true);
-    const core = MeshBuilder.CreateSphere('blastCore', { diameter: 2, segments: 14 }, this.scene);
+    const core = MeshBuilder.CreateSphere('blastCore', { diameter: 2, segments: this.lod.blastSeg }, this.scene);
     core.position.set(x, big ? 2.2 : 1.1, z);
     this.trackMesh(scope, core, coreMat);
-    const glow = MeshBuilder.CreateSphere('blastGlow', { diameter: 3, segments: 14 }, this.scene);
+    const glow = MeshBuilder.CreateSphere('blastGlow', { diameter: 3, segments: this.lod.blastSeg }, this.scene);
     glow.position.set(x, big ? 2.2 : 1.1, z);
     this.trackMesh(scope, glow, glowMat);
 
@@ -681,7 +692,7 @@ export class SkillVfxManager {
     if (big) {
       const pScope = newScope();
       const beamMat = this.mat(pScope, 'pillarMat', pal.mid, 0.65, true);
-      const beam = MeshBuilder.CreateCylinder('darkPillar', { height: 16, diameter: radius * 1.3, tessellation: 24 }, this.scene);
+      const beam = MeshBuilder.CreateCylinder('darkPillar', { height: 16, diameter: radius * 1.3, tessellation: this.quality === "low" ? 12 : 24 }, this.scene);
       beam.position.set(x, 8, z);
       this.trackMesh(pScope, beam, beamMat);
       this.register({
@@ -757,11 +768,11 @@ export class SkillVfxManager {
     const pal = PALETTES[element] || PALETTES.shield;
     const scope = newScope();
     const mat = this.mat(scope, 'sbDomeMat', pal.mid, 0.42, true);
-    const dome = MeshBuilder.CreateSphere('sbDome', { diameter: 2.5, segments: 18 }, this.scene);
+    const dome = MeshBuilder.CreateSphere('sbDome', { diameter: 2.5, segments: this.lod.shieldSeg }, this.scene);
     dome.position.set(x, 1.05, z);
     this.trackMesh(scope, dome, mat);
     const ringMat = this.mat(scope, 'sbRingMat', pal.core, 0.9, true);
-    const ring = MeshBuilder.CreateTorus('sbRing', { diameter: 3.2, thickness: 0.09, tessellation: 36 }, this.scene);
+    const ring = MeshBuilder.CreateTorus('sbRing', { diameter: 3.2, thickness: 0.09, tessellation: this.lod.ringTessShield }, this.scene);
     ring.position.set(x, 0.15, z);
     this.trackMesh(scope, ring, ringMat);
     this.addLight(scope, x, 2.2, z, pal.light, 3.5, 10);
@@ -784,7 +795,7 @@ export class SkillVfxManager {
   private spawnShieldHitFlash(x: number, z: number) {
     const scope = newScope();
     const mat = this.mat(scope, 'shFlashMat', '#7ef9ff', 0.55, true);
-    const dome = MeshBuilder.CreateSphere('shFlash', { diameter: 2.2, segments: 12 }, this.scene);
+    const dome = MeshBuilder.CreateSphere('shFlash', { diameter: 2.2, segments: this.lod.shieldHitSeg }, this.scene);
     dome.position.set(x, 1.05, z);
     this.trackMesh(scope, dome, mat);
     this.register({
@@ -826,20 +837,20 @@ export class SkillVfxManager {
     const pal = PALETTES.shield;
     const root = new TransformNode('shieldBubble_' + playerId, this.scene);
     const domeMat = this.mat(scope, 'bubbleDomeMat', pal.mid, 0.24, true);
-    const dome = MeshBuilder.CreateSphere('bubbleDome', { diameter: 2.55, segments: 18 }, this.scene);
+    const dome = MeshBuilder.CreateSphere('bubbleDome', { diameter: 2.55, segments: this.lod.domeSeg }, this.scene);
     dome.parent = root;
     dome.position.y = 1.1;
     dome.scaling.y = 1.15;
     this.trackMesh(scope, dome, domeMat);
 
     const ringMat = this.mat(scope, 'bubbleRingMat', pal.core, 0.6, true);
-    const ringA = MeshBuilder.CreateTorus('bubbleRingA', { diameter: 2.6, thickness: 0.05, tessellation: 32 }, this.scene);
+    const ringA = MeshBuilder.CreateTorus('bubbleRingA', { diameter: 2.6, thickness: 0.05, tessellation: this.lod.castInnerTess }, this.scene);
     ringA.parent = root;
     ringA.position.y = 1.1;
     ringA.rotation.x = 1.1;
     this.trackMesh(scope, ringA, ringMat);
 
-    const ringB = MeshBuilder.CreateTorus('bubbleRingB', { diameter: 2.65, thickness: 0.04, tessellation: 32 }, this.scene);
+    const ringB = MeshBuilder.CreateTorus('bubbleRingB', { diameter: 2.65, thickness: 0.04, tessellation: this.lod.castInnerTess }, this.scene);
     ringB.parent = root;
     ringB.position.y = 1.1;
     ringB.rotation.z = 1.2;
@@ -854,10 +865,10 @@ export class SkillVfxManager {
     const pal = PALETTES[element] || PALETTES.shield;
     const scope = newScope();
     const mat = this.mat(scope, 'respMat', pal.core, 0.5, true);
-    const cyl = MeshBuilder.CreateCylinder('respCyl', { height: 4.5, diameter: 1.6, tessellation: 20 }, this.scene);
+    const cyl = MeshBuilder.CreateCylinder('respCyl', { height: 4.5, diameter: 1.6, tessellation: this.lod.respTess }, this.scene);
     cyl.position.set(x, 2.25, z);
     this.trackMesh(scope, cyl, mat);
-    const ring = MeshBuilder.CreateTorus('respRing', { diameter: 2.6, thickness: 0.12, tessellation: 32 }, this.scene);
+    const ring = MeshBuilder.CreateTorus('respRing', { diameter: 2.6, thickness: 0.12, tessellation: this.lod.castInnerTess }, this.scene);
     ring.position.set(x, 0.15, z);
     this.trackMesh(scope, ring, mat);
     this.register({
@@ -931,7 +942,7 @@ export class SkillVfxManager {
 
   update(dt: number) {
     if (this.disposed) return;
-    const step = Math.min(0.1, Math.max(0, dt));
+    const step = Math.min(1.5, Math.max(0, dt));
 
     for (let i = this.scheduled.length - 1; i >= 0; i--) {
       const s = this.scheduled[i];
@@ -944,6 +955,11 @@ export class SkillVfxManager {
 
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const fx = this.effects[i];
+      if (fx.expiredOnce) {
+        this.effects.splice(i, 1);
+        this.cleanupScope(fx.scope);
+        continue;
+      }
       fx.age += step;
       const t = Math.min(1, fx.age / fx.duration);
       let keep = true;
@@ -951,9 +967,11 @@ export class SkillVfxManager {
         const r = fx.tick(fx.age, step, t);
         keep = r !== false;
       }
-      if (!keep || fx.age >= fx.duration) {
+      if (!keep) {
         this.effects.splice(i, 1);
         this.cleanupScope(fx.scope);
+      } else if (fx.age >= fx.duration) {
+        fx.expiredOnce = true;
       }
     }
 

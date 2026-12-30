@@ -158,6 +158,9 @@ export class CharacterVisual {
   private barLast = '';
   private labelLast = '';
   private pendingOneShot: OneShotRequest | null = null;
+  private boneCache = new Map<string, { obj: { getAbsolutePosition: () => { x: number; y: number; z: number } } } | null>();
+  private boneNamesCache: string[] | null = null;
+  private meshInfoCache: Array<{ name: string; uniqueId: number; vertices: number; hasSkeleton: boolean; isPickable: boolean; metadataKind: string | undefined; materialName: string }> | null = null;
   private labelY: number;
   private pickMeta: { kind: string; id: string; glbPart?: boolean; modelKey?: string };
 
@@ -344,6 +347,9 @@ export class CharacterVisual {
       if (!this.groups.has(clean)) this.groups.set(clean, g);
     }
 
+    this.boneCache.clear();
+    this.boneNamesCache = null;
+    this.meshInfoCache = null;
     this.body.isPickable = false;
     this.body.setEnabled(false);
     this.loaded = true;
@@ -556,6 +562,17 @@ export class CharacterVisual {
     return this.modelMeshes;
   }
 
+  getModelMeshesInfo() {
+    if (!this.meshInfoCache) {
+      this.meshInfoCache = this.modelMeshes.map(m => ({
+        name: m.name, uniqueId: m.uniqueId, vertices: m.getTotalVertices(),
+        hasSkeleton: !!m.skeleton, isPickable: m.isPickable, metadataKind: m.metadata?.kind,
+        materialName: m.material?.name || '',
+      }));
+    }
+    return this.meshInfoCache;
+  }
+
   getSkeletonIds(): number[] {
     return this.skeletons.map(s => s.uniqueId);
   }
@@ -565,23 +582,32 @@ export class CharacterVisual {
   }
 
   getBoneNames(): string[] {
-    const names: string[] = [];
-    for (const s of this.skeletons) for (const b of s.bones) names.push(b.name);
-    return names;
+    if (!this.boneNamesCache) {
+      const names: string[] = [];
+      for (const s of this.skeletons) for (const b of s.bones) names.push(b.name);
+      this.boneNamesCache = names;
+    }
+    return this.boneNamesCache;
   }
 
   getBonePosition(fragment: string): [number, number, number] | null {
     const q = fragment.toLowerCase();
-    for (const s of this.skeletons) {
-      const bone = s.bones.find(b => b.name.toLowerCase().includes(q));
-      if (bone) {
-        const p = bone.getAbsolutePosition();
-        return [p.x, p.y, p.z];
+    let entry = this.boneCache.get(q);
+    if (entry === undefined) {
+      let found: { getAbsolutePosition: () => { x: number; y: number; z: number } } | null = null;
+      for (const s of this.skeletons) {
+        const bone = s.bones.find(b => b.name.toLowerCase().includes(q));
+        if (bone) { found = bone; break; }
       }
+      if (!found) {
+        const node = this.modelPivot.getDescendants(false).find(n => n.name.toLowerCase().includes(q));
+        if (node) found = node as TransformNode;
+      }
+      entry = found ? { obj: found } : null;
+      this.boneCache.set(q, entry);
     }
-    const node = this.modelPivot.getDescendants(false).find(n => n.name.toLowerCase().includes(q));
-    if (node) {
-      const p = (node as TransformNode).getAbsolutePosition();
+    if (entry) {
+      const p = entry.obj.getAbsolutePosition();
       return [p.x, p.y, p.z];
     }
     return null;
@@ -624,6 +650,9 @@ export class CharacterVisual {
     }
     this.modelNodes = [];
     this.modelMeshes = [];
+    this.boneCache.clear();
+    this.boneNamesCache = null;
+    this.meshInfoCache = null;
     this.activeGroup = null;
 
     this.labelTex?.dispose();

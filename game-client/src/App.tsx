@@ -442,7 +442,7 @@ export default function App() {
     {targetInfo && <div className={`panel target-frame ${targetInfo.isBoss ? 'boss' : ''}`} data-testid="target-frame">
       <div className="target-head">
         <b>{targetInfo.name}</b>
-        <span>Nv {targetInfo.level}{targetInfo.isBoss ? ' · JEFE' : targetInfo.training ? ' · Entreno' : ''}</span>
+        <span>Nv {targetInfo.level}{targetInfo.training ? ' · Entreno' : targetInfo.isBoss ? ' · JEFE' : ''}</span>
         <button aria-label="Cerrar objetivo" onClick={clearTargetSelection}>×</button>
       </div>
       <div className="bar hp target-hp">

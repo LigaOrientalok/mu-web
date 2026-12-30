@@ -36,6 +36,10 @@ input, select { background: #171e2b; color: #f0efe8; border: 1px solid #3a475c; 
 .title span { color: #a8b6cc; font-weight: normal; font-size: 12px; margin-left: 6px; }
 .bar { position: relative; height: 16px; background: #222b3b; border-radius: 4px; overflow: hidden; margin-bottom: 4px; font-size: 11px; line-height: 16px; }
 .bar div { height: 100%; transition: width .15s; }
+body[data-quality="low"] .panel { backdrop-filter: none !important; }
+body[data-quality="low"] .bar div,
+body[data-quality="low"] .cd-mask,
+body[data-quality="low"] .skill-btn { transition: none !important; }
 .bar span { position: absolute; left: 6px; top: 0; color: #fff; text-shadow: 0 1px 2px #000; }
 .bar.hp div { background: #2e9e57; }
 .bar.mp div { background: #2e6fbb; }
