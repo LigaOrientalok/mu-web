@@ -166,11 +166,12 @@ export default function App() {
     } catch (err: any) { setError(err.message); }
   }
 
-  function leaveRoom() {
+  function leaveRoom(): Promise<void> {
     sceneRef.current?.dispose();
     sceneRef.current = null;
-    roomRef.current?.leave();
+    const prevRoom = roomRef.current;
     roomRef.current = null;
+    const leaveDone: Promise<void> = prevRoom ? prevRoom.leave().then(() => undefined, () => undefined) : Promise.resolve();
     setWelcome(null);
     setMapInfo(null);
     setInventory([]);
@@ -183,6 +184,7 @@ export default function App() {
     selectedTargetIdRef.current = null;
     setTargetId(null);
     setTargetInfo(null);
+    return leaveDone;
   }
 
   useEffect(() => {
@@ -200,17 +202,28 @@ export default function App() {
 
   async function joinWorld(char: CharacterDTO, targetMap?: string, targetX?: number, targetZ?: number) {
     if (!token) return;
-    leaveRoom();
+    const leaveDone = leaveRoom();
     characterRef.current = char;
     setSelected(char);
     const mapId = targetMap || char.mapId || 'lorencia';
     try {
-      const room = await clientRef.current.joinOrCreate(`world_${mapId}`, {
-        token,
-        characterId: char.id,
-        x: targetX,
-        z: targetZ,
-      });
+      await Promise.race([leaveDone, new Promise<void>(r => setTimeout(r, 2000))]);
+      let room: any = null;
+      const delays = [350, 700, 1200];
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
+        try {
+          room = await clientRef.current.joinOrCreate(`world_${mapId}`, {
+            token,
+            characterId: char.id,
+            x: targetX,
+            z: targetZ,
+          });
+          break;
+        } catch (joinErr) {
+          if (attempt >= delays.length) throw joinErr;
+          await new Promise(r => setTimeout(r, delays[attempt]));
+        }
+      }
       roomRef.current = room;
       const applyHudFromState = (raw: unknown) => {
         const me = (raw as any)?.players?.get(myIdRef.current);

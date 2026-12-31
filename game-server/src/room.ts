@@ -309,7 +309,12 @@ export class WorldRoom extends Room<WorldState> {
     const char = await this.repos.characters.getById(String(options?.characterId || ''));
     if (!char || char.accountId !== auth.sub) throw new Error('Personaje no encontrado');
 
-    const existingPresence = await this.coordination.getPresence(char.id);
+    let existingPresence = await this.coordination.getPresence(char.id);
+    const handoffStart = Date.now();
+    while (existingPresence && existingPresence !== this.roomId && Date.now() - handoffStart < 1500) {
+      await new Promise(r => setTimeout(r, 60));
+      existingPresence = await this.coordination.getPresence(char.id);
+    }
     if (existingPresence && existingPresence !== this.roomId) {
       throw new Error('Personaje ya conectado en otra instancia');
     }
@@ -400,16 +405,16 @@ export class WorldRoom extends Room<WorldState> {
   async onLeave(client: Client) {
     const rt = this.players.get(client.sessionId);
     if (rt) {
+      this.players.delete(client.sessionId);
+      this.state.players.delete(rt.char.id);
       rt.destX = rt.destZ = null;
       rt.path = [];
       rt.state.moving = false;
       rt.state.anim = 'idle';
-      await this.saveRuntime(rt);
-      await this.coordination.removePresence(rt.char.id);
-      this.state.players.delete(rt.char.id);
-      this.players.delete(client.sessionId);
+      try { await this.coordination.removePresence(rt.char.id); } catch { /* noop */ }
+      await this.saveRuntime(rt).catch(() => {});
       this.broadcast(EV.SYSTEM, `${rt.state.name} ha salido.`);
-      this.repos.instances.upsert(this.roomId, this.map.id, this.nodeId, this.state.players.size, this.maxClients);
+      void this.repos.instances.upsert(this.roomId, this.map.id, this.nodeId, this.state.players.size, this.maxClients).catch(() => {});
     }
   }
 
