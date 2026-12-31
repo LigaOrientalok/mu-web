@@ -1,6 +1,22 @@
 # Estado del proyecto — Aetheria MMORPG
 
-## Fase actual: Fase 2.1 completada (Lorencia y personaje visibles en navegador)
+## Estado actual: Lorencia + Vega de Ceniza con modelos GLB, 16 skills en vivo y E2E completo 154/154 OK
+
+- Modelos glTF/GLB con skeleton y PBR para los 4 personajes jugables (caballero, arcanista, exploradora, híbrido Caminante del Umbral), 4 NPCs, monstruos de ambos mapas y jefe `rey_umbral`; IBL y glow configurables (`low/medium/high`).
+- Dos mapas conectados por portal físico: Lorencia (ciudad segura, 4 NPCs con diálogo y `talk` animado) y Vega de Ceniza (zona de combate, 7 modelos de monstruo únicos, EXP/oro/drops persistidos en PostgreSQL).
+- 16 habilidades activas (4 por clase) con cooldown autoritativo y en HUD, proyectiles/AoE/melee, cast e impactos replicados por `castId` en ambos clientes, VFX por elemento (incluidos escudos con burbuja 3D), pixel-diff WebGL y mitigación de daño de escudo validada en servidor.
+- Jefe Rey del Umbral: selección por clic real, telegrafías `Cataclismo` (AoE con `windupMs`) con dodge posicional comprobado, daño de boss sincronizado y muerte/respawn de jugadores en safe point con restauración de HP/MP, pilar VFX y animación `death`/`idle`.
+- Clases y gate híbrido verificados (403 antes de nivel 150; creación permitida con personaje nivel 150). El personaje en entrenamiento (goblin training) no otorga EXP/oro/drops y respawna con el mismo ID.
+- **Fix de handoff de portal (`d7582bf`)**:
+  - `game-server/src/room.ts` `onLeave`: elimina presencia de sala (`players`/`state.players`) y `removePresence` en Redis **antes** de `saveRuntime` (evita que el heartbeat reponga presencia y bloquee el `onJoin` destino con `Personaje ya conectado en otra instancia`). Persistencia de `map_id` en `enterPortal` sigue siendo awaited antes de `MAP_CHANGED`.
+  - `game-server/src/room.ts` `onJoin`: tolera un handoff breve de presence de la sala anterior (sondeo hasta 1500 ms) pero sigue rechazando doble sesión activa (`Personaje ya conectado`).
+  - `game-client/src/App.tsx`: `leaveRoom()` devuelve `Promise<void>` y `joinWorld()` espera la salida previa (con cota de 2 s) y reintenta `joinOrCreate` (hasta 4 intentos con backoff 350/700/1200 ms) en vez de abandonar con escena ya dispuesta.
+- **Verificación actual (commit `d7582bf` + fixes E2E del arnés en local)**:
+  - `npm run typecheck --workspaces --if-present` — OK (8 workspaces).
+  - `npx vitest run` — **16/16 OK** (4 archivos: `formulas`, `lorencia`, `room-handoff` nuevo, `full-stack` integración).
+  - E2E en vivo completo con 2 instancias de Chrome (SwiftShader/WebGL real), PostgreSQL, API, Colyseus y Vite: **154/154 checks OK (0 fallos, `fatal: null`, exit code 0, 27,4 min)**. Incluye portales Lorencia↔Vega en ambos sentidos y retorno, 16/16 skills con VFX/cooldown/impacto/pixel-diff OK, escudos servidor/cliente, Cataclismo AoE + dodge, muerte/respawn en safe point, persistencia de EXP/oro/`map_id`, zoom/rueda/calidad, 0 fugas de luces/burbujas/VFX, 0 `pageerror`, 0 `.render-error` y los 15 GLBs descargados HTTP 200 en ambos clientes.
+
+## Historial Fase 2.1 (Lorencia inicial)
 
 - Repo: `aetheria-mmorpg`, rama `main`, `origin` = `https://github.com/LigaOrientalok/mu-web.git`.
 - Stack sin cambios: PostgreSQL + Redis + Node/Express API + Colyseus + React + Babylon.js + TypeScript.
@@ -62,8 +78,8 @@
 ## Próximos pasos (Fase 3+)
 
 - Implementar tienda/forja de Dorn y Lira sobre la economía única.
-- Sustituir modelo procedural por assets/glTF animados.
-- Combate con habilidades visibles, effect feedback y XP en ciudad segura desactivada.
+- ~~Sustituir modelo procedural por assets/glTF animados~~ (hecho: personajes, NPCs, monstruos y jefe GLB animados).
+- ~~Combate con habilidades visibles, effect feedback y XP en ciudad segura desactivada~~ (hecho: 16 skills con VFX y progresión en Vega de Ceniza).
 - Más mapas y contenido de progresión; pruebas de carga multijugador.
 
 ## Estado de documentación
