@@ -7,7 +7,8 @@ import '@babylonjs/loaders/glTF';
 
 export type CharacterAnim =
   | 'idle' | 'walk' | 'run' | 'sprint' | 'talk'
-  | 'attack' | 'attack2' | 'skill' | 'cast' | 'shield' | 'hit' | 'death';
+  | 'attack' | 'attack2' | 'combo' | 'crit' | 'skill' | 'cast' | 'shield'
+  | 'windup' | 'hit' | 'knockback' | 'victory' | 'death';
 
 export interface CharacterAppearance {
   name: string;
@@ -50,16 +51,24 @@ const MODEL_HEIGHTS: Record<string, number> = {
 
 const LOOP_ANIMS = new Set(['idle', 'walk', 'run', 'sprint', 'talk']);
 const ONE_SHOT_PRIORITY: Record<string, number> = {
-  attack: 50, attack2: 50, shield: 55, skill: 60, cast: 60, hit: 30, death: 100,
+  attack: 50, attack2: 50, combo: 56, crit: 56, shield: 55, skill: 60, cast: 60,
+  windup: 58, hit: 45, knockback: 46, victory: 44, death: 100,
 };
+
+const FADE_DURATION_SEC = 0.14;
 
 const FALLBACKS: Record<string, string[]> = {
   attack2: ['attack2', 'attack', 'skill'],
   attack: ['attack', 'attack2', 'skill'],
+  combo: ['skill', 'attack2', 'attack'],
+  crit: ['attack2', 'attack', 'skill'],
   cast: ['cast', 'skill', 'attack'],
   skill: ['skill', 'cast', 'attack'],
+  windup: ['skill', 'cast', 'attack'],
   shield: ['shield', 'skill', 'cast'],
   hit: ['hit', 'attack'],
+  knockback: ['hit', 'attack'],
+  victory: ['shield', 'skill', 'idle'],
   sprint: ['sprint', 'run'],
   walk: ['walk', 'idle'],
   run: ['run', 'walk', 'idle'],
@@ -103,6 +112,9 @@ export function loadModelContainer(scene: Scene, modelKey: string): Promise<Asse
 
   const promise = SceneLoader.LoadAssetContainerAsync('', `/models/${modelKey}.glb`, scene, undefined, '.glb')
     .then(container => {
+      for (const g of container.animationGroups) {
+        try { if (g.isStarted) g.stop(true); } catch {}
+      }
       for (const mat of container.materials) {
         if (mat instanceof PBRMaterial) {
           mat.environmentIntensity = 1.25;
@@ -144,8 +156,15 @@ export class CharacterVisual {
   private activeGroup: AnimationGroup | null = null;
   private activeGroupIsLoop = false;
   private activePriority = 0;
+  private activeOneShotName = '';
   private oneShotTimer = 0;
   private baseAnim = 'idle';
+  private activeFade: { group: AnimationGroup; remaining: number; duration: number } | null = null;
+  private fadingOut: Array<{ group: AnimationGroup; remaining: number; duration: number }> = [];
+  private recoilX = 0;
+  private recoilZ = 0;
+  private recoilVelX = 0;
+  private recoilVelZ = 0;
   private isDead = false;
   private loaded = false;
   private disposed = false;
@@ -378,10 +397,110 @@ export class CharacterVisual {
     return Math.max(0.05, (g.to - g.from) / fps);
   }
 
-  private stopAllGroups(except?: AnimationGroup) {
+  private stopAllGroups(except?: AnimationGroup, keepForFade = false) {
+    const fading = new Set<AnimationGroup>(this.fadingOut.map(f => f.group));
+    if (this.activeFade) fading.add(this.activeFade.group);
     for (const g of this.ownedGroups) {
-      if (g !== except && g.isPlaying) g.stop();
+      if (g === except) continue;
+      if (keepForFade && fading.has(g)) continue;
+      try { if (g.isPlaying) g.stop(true); } catch {}
+      try { g.weight = -1; } catch {}
     }
+    if (!keepForFade) {
+      this.fadingOut = [];
+      this.activeFade = null;
+    }
+  }
+
+  private startGroupWithFade(g: AnimationGroup, loop: boolean, ratio: number, allowFade: boolean) {
+    if (!allowFade) {
+      this.stopAllGroups(g, false);
+      g.weight = -1;
+      g.stop(true);
+      g.start(loop, ratio);
+      return;
+    }
+
+    const fadeList: Array<{ group: AnimationGroup; remaining: number; duration: number }> = [];
+    for (const other of this.ownedGroups) {
+      if (other !== g && other.isPlaying) {
+        fadeList.push({ group: other, remaining: FADE_DURATION_SEC, duration: FADE_DURATION_SEC });
+      } else if (other !== g) {
+        try { other.weight = -1; } catch {}
+      }
+    }
+    this.fadingOut = fadeList;
+    this.activeFade = { group: g, remaining: FADE_DURATION_SEC, duration: FADE_DURATION_SEC };
+
+    g.stop(true);
+    g.weight = 0.02;
+    g.start(loop, ratio);
+  }
+
+  private updateCrossfade(dt: number) {
+    if (this.activeFade) {
+      const f = this.activeFade;
+      f.remaining = Math.max(0, f.remaining - dt);
+      const t = 1 - f.remaining / f.duration;
+      f.group.weight = Math.max(0.02, t);
+      if (f.remaining <= 0) {
+        f.group.weight = -1;
+        this.activeFade = null;
+      }
+    }
+    if (this.fadingOut.length > 0) {
+      const keep: typeof this.fadingOut = [];
+      for (const f of this.fadingOut) {
+        f.remaining -= dt;
+        if (f.remaining <= 0) {
+          try { if (f.group.isPlaying) f.group.stop(true); } catch {}
+          try { f.group.weight = -1; } catch {}
+        } else {
+          f.group.weight = Math.max(0.001, f.remaining / f.duration);
+          keep.push(f);
+        }
+      }
+      this.fadingOut = keep;
+    }
+  }
+
+  setLoopPlaybackRate(rate: number) {
+    if (this.disposed || this.isDead || !this.activeGroupIsLoop || !this.activeGroup) return;
+    if (this.activeFade) return;
+    this.activeGroup.speedRatio = Math.max(0.6, Math.min(2.1, rate));
+  }
+
+  applyKnockback(kx: number, kz: number) {
+    if (this.disposed || this.isDead || this.baseAnim === 'death') return;
+    const maxImpulse = this.appearance.isBoss ? 0.5 : 1;
+    const mag = Math.hypot(kx, kz);
+    const scale = mag > 0.001 ? Math.min(1.6, mag) / mag : 0;
+    const imp = this.appearance.kind === 'monster' ? 2.4 : 1.7;
+    this.recoilVelX += kx * scale * imp * maxImpulse;
+    this.recoilVelZ += kz * scale * imp * maxImpulse;
+  }
+
+  private updateRecoil(dt: number) {
+    if (Math.abs(this.recoilX) + Math.abs(this.recoilZ) + Math.abs(this.recoilVelX) + Math.abs(this.recoilVelZ) < 0.0008) {
+      if (this.recoilX !== 0 || this.recoilZ !== 0) this.modelPivot.position.set(0, 0, 0);
+      this.recoilX = 0; this.recoilZ = 0; this.recoilVelX = 0; this.recoilVelZ = 0;
+      return;
+    }
+    const stiffness = this.isDead ? 260 : 150;
+    const damping = this.isDead ? 24 : 15;
+    const ax = -stiffness * this.recoilX - damping * this.recoilVelX;
+    const az = -stiffness * this.recoilZ - damping * this.recoilVelZ;
+    this.recoilVelX += ax * dt;
+    this.recoilVelZ += az * dt;
+    this.recoilX += this.recoilVelX * dt;
+    this.recoilZ += this.recoilVelZ * dt;
+    const maxOffset = this.appearance.isBoss ? 0.16 : 0.48;
+    const off = Math.hypot(this.recoilX, this.recoilZ);
+    if (off > maxOffset) {
+      this.recoilX = (this.recoilX / off) * maxOffset;
+      this.recoilZ = (this.recoilZ / off) * maxOffset;
+    }
+    this.modelPivot.position.set(this.recoilX, 0, this.recoilZ);
   }
 
   private playLoop(name: string, force = false): boolean {
@@ -396,17 +515,17 @@ export class CharacterVisual {
     const g = this.resolveGroup(name);
     if (!g) return false;
     this.baseAnim = name;
-    if (this.activeGroup === g && this.activeGroupIsLoop && g.isPlaying) {
+    if (this.activeGroup === g && this.activeGroupIsLoop && g.isPlaying && !this.activeFade) {
       this.activeGroup.speedRatio = name === 'run' ? 1.15 : 1;
       return true;
     }
-    this.stopAllGroups(g);
     const ratio = name === 'run' ? 1.15 : 1;
-    g.start(true, ratio);
+    this.startGroupWithFade(g, true, ratio, true);
     this.activeGroup = g;
     this.activeGroupIsLoop = true;
     this.activePriority = 0;
     this.oneShotTimer = 0;
+    this.activeOneShotName = '';
     return true;
   }
 
@@ -424,37 +543,48 @@ export class CharacterVisual {
 
     const priority = ONE_SHOT_PRIORITY[normalized] ?? 50;
     const activeName = this.activeGroup?.name || '';
+    const activeLogical = this.activeOneShotName || activeName;
+    const isBasicAttackActive = !!this.activeGroup && (
+      activeLogical === 'attack' || activeLogical === 'attack2' || activeLogical === 'combo'
+    );
     if (!opts.force && this.activeGroup && !this.activeGroupIsLoop) {
-      if (this.isDead || activeName === 'death') return false;
-      if (priority < this.activePriority) return false;
-      if (priority === this.activePriority && normalized === 'hit' && activeName !== 'hit') return false;
+      if (this.isDead || activeLogical === 'death') return false;
+      if (priority < this.activePriority) {
+        const canInterruptBasic = ((normalized === 'hit' || normalized === 'knockback') && isBasicAttackActive)
+          || (isBasicAttackActive && (normalized === 'attack' || normalized === 'attack2' || normalized === 'combo'));
+        if (!canInterruptBasic) return false;
+      }
+      if (priority === this.activePriority && (normalized === 'hit' || normalized === 'knockback') && activeName !== 'hit') return false;
     }
 
     const g = this.resolveGroup(normalized);
     if (!g) return false;
 
     if (LOOP_ANIMS.has(g.name) && !LOOP_ANIMS.has(normalized)) {
-      this.stopAllGroups(g);
-      g.start(true, 1);
+      this.startGroupWithFade(g, true, 1, true);
       this.activeGroup = g;
       this.activeGroupIsLoop = true;
       this.activePriority = 0;
+      this.activeOneShotName = normalized;
       return true;
     }
 
     const clipSec = this.groupDuration(g);
-    let ratio = opts.speedRatio ?? (normalized === 'hit' ? 1.1 : 1.15);
+    const defaultRatios: Record<string, number> = {
+      hit: 1.1, crit: 1.45, combo: 1.2, knockback: 1.2, victory: 1, windup: 0.9,
+    };
+    let ratio = opts.speedRatio ?? defaultRatios[normalized] ?? 1.15;
     if (opts.durationMs && opts.durationMs > 0) {
       ratio = clipSec / Math.max(0.08, opts.durationMs / 1000);
     }
-    ratio = Math.max(0.65, Math.min(2.4, ratio));
+    ratio = Math.max(0.65, Math.min(opts.durationMs && opts.durationMs > 0 ? 4.5 : 2.4, ratio));
 
-    this.stopAllGroups(g);
-    g.stop();
-    g.start(false, ratio);
+    const isDeath = normalized === 'death';
+    this.startGroupWithFade(g, false, ratio, !isDeath);
     this.activeGroup = g;
     this.activeGroupIsLoop = false;
     this.activePriority = priority;
+    this.activeOneShotName = normalized;
     this.oneShotTimer = Math.max(0.08, clipSec / ratio - 0.04);
 
     if (normalized === 'death') {
@@ -495,9 +625,12 @@ export class CharacterVisual {
       return;
     }
     if (LOOP_ANIMS.has(anim)) {
-      if (this.isDead || this.activeGroup?.name === 'death') {
+      if (this.isDead || this.activeGroup?.name === 'death' || this.baseAnim === 'death') {
         this.isDead = false;
-        this.playLoop(anim);
+        this.baseAnim = anim;
+        this.recoilX = 0; this.recoilZ = 0; this.recoilVelX = 0; this.recoilVelZ = 0;
+        this.modelPivot.position.set(0, 0, 0);
+        this.playLoop(anim, true);
         return;
       }
       this.baseAnim = anim;
@@ -552,6 +685,10 @@ export class CharacterVisual {
 
   getCurrentAnim(): string {
     return this.activeGroup?.name || this.baseAnim;
+  }
+
+  getBaseAnim(): string {
+    return this.baseAnim;
   }
 
   getPlayingGroupCount(): number {
@@ -615,8 +752,12 @@ export class CharacterVisual {
 
   update(dt: number) {
     if (this.disposed || !this.loaded) return;
+    const step = Math.min(0.1, Math.max(0, dt));
+    const realStep = Math.min(1, Math.max(0, dt));
+    this.updateCrossfade(realStep);
+    this.updateRecoil(step);
     if (!this.activeGroupIsLoop && !this.isDead) {
-      this.oneShotTimer -= dt;
+      this.oneShotTimer -= realStep;
       if (this.oneShotTimer <= 0 || !this.activeGroup || !this.activeGroup.isPlaying) {
         this.playLoop(this.baseAnim, true);
       }
@@ -653,6 +794,8 @@ export class CharacterVisual {
     this.boneCache.clear();
     this.boneNamesCache = null;
     this.meshInfoCache = null;
+    this.fadingOut = [];
+    this.activeFade = null;
     this.activeGroup = null;
 
     this.labelTex?.dispose();

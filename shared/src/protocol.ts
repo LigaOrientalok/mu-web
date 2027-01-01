@@ -102,10 +102,13 @@ export interface CombatHit {
   shielded: boolean;
   hpAfter: number;
   maxHp: number;
+  knockbackX?: number;
+  knockbackZ?: number;
 }
 
 export interface CombatEvent {
   id: string;
+  seq?: number;
   type: CombatEventType;
   at: number;
   sourceId: string;
@@ -128,5 +131,7 @@ export interface CombatEvent {
   shieldMitigation?: number;
   cooldownMs?: number;
   training?: boolean;
+  comboStep?: number;
+  cameraShake?: number;
   hits: CombatHit[];
 }

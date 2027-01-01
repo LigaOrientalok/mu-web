@@ -55,6 +55,8 @@ interface PlayerRuntime {
   shieldDurationMs: number;
   shieldMitigation: number;
   attackToggle: boolean;
+  comboStep: number;
+  lastComboAt: number;
 }
 
 interface PendingImpact {
@@ -105,6 +107,7 @@ export class WorldRoom extends Room<WorldState> {
   private pendingImpacts: PendingImpact[] = [];
   private npcTalkUntil = new Map<string, number>();
   private eventSeq = 0;
+  private combatSeq = 0;
   private rng: () => number = Math.random;
   private lastInstanceHeartbeat = 0;
   private lastAutoSave = 0;
@@ -360,6 +363,8 @@ export class WorldRoom extends Room<WorldState> {
       shieldDurationMs: 0,
       shieldMitigation: 0,
       attackToggle: false,
+      comboStep: 0,
+      lastComboAt: 0,
     };
     state.anim = 'idle';
     state.moving = false;
@@ -432,6 +437,8 @@ export class WorldRoom extends Room<WorldState> {
   }
 
   private emitCombat(ev: CombatEvent) {
+    this.combatSeq += 1;
+    ev.seq = this.combatSeq;
     this.broadcast(EV.COMBAT_EVENT, ev);
   }
 
@@ -552,9 +559,19 @@ export class WorldRoom extends Room<WorldState> {
     rt.state.rotation = Math.atan2(target.state.z - rt.state.z, target.state.x - rt.state.x);
 
     const cls = this.getClassDef(rt);
-    rt.attackToggle = !rt.attackToggle;
-    const anim = cls.id === 'arcanista' ? 'cast' : (rt.attackToggle ? 'attack2' : 'attack');
     const delivery: SkillDelivery = stats.attackRange > 3.5 ? 'projectile' : 'melee';
+    if (delivery === 'melee') {
+      rt.comboStep = now - rt.lastComboAt <= 1700 ? (rt.comboStep % 3) + 1 : 1;
+    } else {
+      rt.comboStep = 0;
+    }
+    rt.lastComboAt = now;
+    rt.attackToggle = !rt.attackToggle;
+    const anim = cls.id === 'arcanista'
+      ? 'cast'
+      : delivery === 'melee' && rt.comboStep === 3
+        ? 'combo'
+        : (rt.attackToggle ? 'attack2' : 'attack');
     const element: SkillElement = cls.id === 'arcanista' ? 'lightning' : 'physical';
     const distance = distance2D(rt.state.x, rt.state.z, target.state.x, target.state.z);
     const impactDelayMs = delivery === 'projectile' ? Math.round(90 + distance * 34) : 200;
@@ -577,6 +594,7 @@ export class WorldRoom extends Room<WorldState> {
       toZ: target.state.z,
       radius: delivery === 'projectile' ? 1.2 : 1.6,
       impactDelayMs,
+      comboStep: delivery === 'melee' ? rt.comboStep : undefined,
       hits: [hit],
     });
   }
@@ -731,7 +749,7 @@ export class WorldRoom extends Room<WorldState> {
           const pStats = this.getStats(prt);
           const roll = src.def.damage[0] + this.rng() * (src.def.damage[1] - src.def.damage[0]);
           const raw = Math.max(this.config.combat.minDamage, Math.floor(roll * p.damageMultiplier - pStats.defense * this.config.combat.defenseMitigationFactor));
-          hits.push(this.applyDamageToPlayer(prt, raw, src.state.name, now));
+          hits.push(this.applyDamageToPlayer(prt, raw, src.state.name, now, p.fromX, p.fromZ));
         }
       }
 
@@ -781,6 +799,7 @@ export class WorldRoom extends Room<WorldState> {
       shielded: false,
       hpAfter: Math.ceil(target.state.hp),
       maxHp: target.state.maxHp,
+      ...this.computeKnockback(rt.state.x, rt.state.z, target.state.x, target.state.z, result.crit, killed),
     };
 
     if (!killed) {
@@ -818,7 +837,19 @@ export class WorldRoom extends Room<WorldState> {
     return hit;
   }
 
-  private applyDamageToPlayer(rt: PlayerRuntime, rawDamage: number, sourceName: string, now: number): CombatHit {
+  private computeKnockback(fromX: number, fromZ: number, toX: number, toZ: number, crit: boolean, killed: boolean): { knockbackX?: number; knockbackZ?: number } {
+    const dx = toX - fromX;
+    const dz = toZ - fromZ;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.001) return {};
+    const strength = killed ? 0.7 : crit ? 1.35 : 0.8;
+    return {
+      knockbackX: Math.round((dx / len) * strength * 1000) / 1000,
+      knockbackZ: Math.round((dz / len) * strength * 1000) / 1000,
+    };
+  }
+
+  private applyDamageToPlayer(rt: PlayerRuntime, rawDamage: number, sourceName: string, now: number, fromX?: number, fromZ?: number): CombatHit {
     const shielded = now < rt.shieldUntil && rt.shieldMitigation > 0;
     const dmg = shielded ? Math.max(1, Math.floor(rawDamage * (1 - rt.shieldMitigation))) : rawDamage;
     rt.state.hp = Math.max(0, rt.state.hp - dmg);
@@ -836,6 +867,7 @@ export class WorldRoom extends Room<WorldState> {
       shielded,
       hpAfter: Math.ceil(rt.state.hp),
       maxHp: rt.state.maxHp,
+      ...(fromX !== undefined && fromZ !== undefined && !shielded && !killed ? this.computeKnockback(fromX, fromZ, rt.state.x, rt.state.z, false, false) : {}),
     };
   }
 
@@ -1137,7 +1169,9 @@ export class WorldRoom extends Room<WorldState> {
         m.lastAttackAt = now;
         m.swingToggle = !m.swingToggle;
         m.state.anim = 'idle';
-        const anim = m.def.attackAnim || (m.swingToggle ? 'attack2' : 'attack');
+        const anim = m.state.isBoss
+          ? (m.swingToggle ? 'attack2' : (m.def.attackAnim || 'attack'))
+          : (m.def.attackAnim || (m.swingToggle ? 'attack2' : 'attack'));
         const delivery: SkillDelivery = m.def.attackKind === 'projectile' ? 'projectile' : 'melee';
         const impactDelayMs = delivery === 'projectile' ? Math.round(240 + nearestDist * 42) : 240;
         const blastRadius = delivery === 'projectile' ? 1.8 : Math.max(2.0, m.def.attackRange + 0.5);

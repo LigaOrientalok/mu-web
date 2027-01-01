@@ -40,7 +40,16 @@ interface EffectInstance {
   duration: number;
   scope: Scope;
   tick?: (age: number, dt: number, t: number) => boolean | void;
+  onCleanup?: () => void;
   expiredOnce?: boolean;
+}
+
+interface PopupSlot {
+  plane: Mesh;
+  mat: StandardMaterial;
+  tex: DynamicTexture;
+  busy: boolean;
+  key: string;
 }
 
 interface ScheduledCall {
@@ -66,6 +75,14 @@ export class SkillVfxManager {
   private shields = new Map<string, ShieldBubble>();
   private quality: QualityLevel = 'high';
   private disposed = false;
+  private spherePool: Mesh[] = [];
+  private popupPool: PopupSlot[] = [];
+  private readonly lightPool: PointLight[] = [];
+  private readonly lightPoolOwners = new Map<PointLight, Scope | null>();
+  private static readonly VFX_LIGHT_POOL_SIZE = 2;
+  private readonly maxSpherePool = 320;
+  private readonly maxPopupPool = 64;
+  private poolStats = { sphereAcquired: 0, sphereReused: 0, popupReused: 0, popupRedrawn: 0 };
 
   readonly stats = {
     eventsReceived: 0,
@@ -84,7 +101,18 @@ export class SkillVfxManager {
     peakLights: 0,
   };
 
-  constructor(private scene: Scene, private context: VfxContext) {}
+  constructor(private scene: Scene, private context: VfxContext) {
+    for (let i = 0; i < SkillVfxManager.VFX_LIGHT_POOL_SIZE; i++) {
+      const l = new PointLight('vfxPoolLight' + i, new Vector3(0, -50, 0), this.scene);
+      l.intensity = 0;
+      l.diffuse = Color3.White();
+      l.specular = Color3.White();
+      l.range = 12;
+      l.falloffType = Light.FALLOFF_DEFAULT;
+      this.lightPool.push(l);
+      this.lightPoolOwners.set(l, null);
+    }
+  }
 
   setQuality(q: QualityLevel) {
     this.quality = q;
@@ -140,12 +168,14 @@ export class SkillVfxManager {
 
   private addLight(scope: Scope, x: number, y: number, z: number, hex: string, intensity: number, range: number): PointLight | null {
     if (this.countActiveLights() >= this.maxDynamicLights || this.maxDynamicLights <= 0) return null;
-    const l = new PointLight('vfxLight_' + Math.random().toString(36).slice(2, 8), new Vector3(x, y, z), this.scene);
+    const l = this.lightPool.find(p => this.lightPoolOwners.get(p) === null) || null;
+    if (!l) return null;
+    l.position.set(x, y, z);
     l.diffuse = Color3.FromHexString(hex);
-    l.specular = l.diffuse.clone();
-    l.intensity = intensity;
+    l.specular.copyFrom(l.diffuse);
     l.range = range;
-    l.falloffType = Light.FALLOFF_DEFAULT;
+    l.intensity = intensity;
+    this.lightPoolOwners.set(l, scope);
     scope.lights.push(l);
     return l;
   }
@@ -161,7 +191,7 @@ export class SkillVfxManager {
     if (this.disposed) return;
     while (this.effects.length >= this.maxEffects && this.effects.length > 0) {
       const oldest = this.effects.shift();
-      if (oldest) this.cleanupScope(oldest.scope);
+      if (oldest) this.disposeEffect(oldest);
     }
     this.effects.push(fx);
     this.stats.maxConcurrentEffects = Math.max(this.stats.maxConcurrentEffects, this.effects.length);
@@ -169,7 +199,12 @@ export class SkillVfxManager {
 
   private cleanupScope(scope: Scope) {
     for (const l of scope.lights) {
-      try { l.dispose(); } catch {}
+      if (l instanceof PointLight && this.lightPoolOwners.has(l)) {
+        l.intensity = 0;
+        this.lightPoolOwners.set(l, null);
+      } else {
+        try { l.dispose(); } catch {}
+      }
     }
     scope.lights = [];
     for (const m of scope.meshes) {
@@ -184,6 +219,90 @@ export class SkillVfxManager {
       try { t.dispose(); } catch {}
     }
     scope.textures = [];
+  }
+
+  private disposeEffect(fx: EffectInstance) {
+    try { fx.onCleanup?.(); } catch {}
+    fx.onCleanup = undefined;
+    this.cleanupScope(fx.scope);
+  }
+
+  private acquireSphere(scope: Scope, diameter: number, mat: StandardMaterial): { mesh: Mesh; baseScale: number } {
+    let m = this.spherePool.pop();
+    if (m) {
+      this.poolStats.sphereReused++;
+      m.setEnabled(true);
+    } else {
+      m = MeshBuilder.CreateSphere('pooledFxSphere', { diameter: 1, segments: this.lod.sphereSeg }, this.scene);
+    }
+    m.isPickable = false;
+    m.receiveShadows = false;
+    m.metadata = null;
+    m.parent = null;
+    m.rotation.set(0, 0, 0);
+    m.position.set(0, 0, 0);
+    m.scaling.setAll(diameter);
+    m.material = mat;
+    this.poolStats.sphereAcquired++;
+    return { mesh: m, baseScale: diameter };
+  }
+
+  private releaseSphere(m: Mesh) {
+    if (this.disposed) {
+      try { m.dispose(false, false); } catch {}
+      return;
+    }
+    m.material = null;
+    m.setEnabled(false);
+    m.scaling.setAll(1);
+    if (this.spherePool.length < this.maxSpherePool) this.spherePool.push(m);
+    else {
+      try { m.dispose(false, false); } catch {}
+    }
+  }
+
+  private acquirePopupSlot(): PopupSlot | null {
+    for (const s of this.popupPool) {
+      if (!s.busy) { s.busy = true; this.poolStats.popupReused++; return s; }
+    }
+    if (this.popupPool.length >= this.maxPopupPool) return null;
+    const tex = new DynamicTexture('dmgSlotTex_' + this.popupPool.length, { width: 320, height: 112 }, this.scene, true);
+    tex.hasAlpha = true;
+    const mat = new StandardMaterial('dmgSlotMat_' + this.popupPool.length, this.scene);
+    mat.diffuseTexture = tex;
+    mat.opacityTexture = tex;
+    mat.emissiveColor = Color3.White();
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+    const plane = MeshBuilder.CreatePlane('dmgSlotPlane_' + this.popupPool.length, { width: 2.3, height: 0.8 }, this.scene);
+    plane.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    plane.isPickable = false;
+    plane.material = mat;
+    plane.setEnabled(false);
+    const slot: PopupSlot = { plane, mat, tex, busy: true, key: '' };
+    this.popupPool.push(slot);
+    return slot;
+  }
+
+  private releasePopupSlot(s: PopupSlot) {
+    s.busy = false;
+    if (!this.disposed) s.plane.setEnabled(false);
+  }
+
+  private drawPopupTexture(slot: PopupSlot, key: string, label: string, color: string, font: string, lineWidth: number) {
+    if (slot.key === key) return;
+    const ctx = slot.tex.getContext() as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, 320, 112);
+    ctx.textAlign = 'center';
+    ctx.font = font;
+    ctx.lineWidth = lineWidth;
+    ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+    ctx.strokeText(label, 160, 76);
+    ctx.fillStyle = color;
+    ctx.fillText(label, 160, 76);
+    slot.tex.update();
+    slot.key = key;
+    this.poolStats.popupRedrawn++;
   }
 
   private schedule(delaySec: number, run: () => void) {
@@ -243,10 +362,17 @@ export class SkillVfxManager {
           });
         } else {
           this.spawnSlashArc(ev.fromX, ev.fromZ, ev.toX, ev.toZ, ev.element, Math.max(1.3, ev.radius), 0.28);
-          this.schedule(travel, () => {
-            this.spawnSparks(ev.toX, 1.1, ev.toZ, ev.element, Math.round(10 * this.particleFactor) || 4, 4.2, 0.85);
-          });
         }
+        this.schedule(travel, () => {
+          const isCrit = ev.hits.some(h => h.crit);
+          const combo = ev.comboStep || 1;
+          this.spawnImpactAccent(ev.toX, ev.toZ, ev.element, {
+            crit: isCrit,
+            combo,
+            melee: ev.delivery === 'melee',
+            sparksBase: 10,
+          });
+        });
         this.schedule(travel, () => {
           this.spawnHitPopups(ev.hits, ev.sourceKind === 'monster');
         });
@@ -342,6 +468,13 @@ export class SkillVfxManager {
     inner.position.set(ev.toX, 0.11, ev.toZ);
     this.trackMesh(scope, inner, lineMat);
 
+    const progressMat = this.mat(scope, 'teleProgressMat', isBoss ? '#ff2a4d' : hex, 0.28, true);
+    const progressDisc = MeshBuilder.CreateDisc('teleProgressDisc', { radius: r, tessellation: this.lod.teleDiscTess }, this.scene);
+    progressDisc.rotation.x = Math.PI / 2;
+    progressDisc.position.set(ev.toX, 0.085, ev.toZ);
+    progressDisc.scaling.set(0.02, 0.02, 1);
+    this.trackMesh(scope, progressDisc, progressMat);
+
     const spokes = isBoss ? 10 : 6;
     for (let i = 0; i < spokes; i++) {
       const a = (i / spokes) * Math.PI * 2;
@@ -369,8 +502,11 @@ export class SkillVfxManager {
           : Math.min(0.42, 0.1 + progress * 0.24 + pulse * 0.06);
         lineMat.alpha = 0.65 + pulse * 0.3;
         inner.rotation.y = age * (isBoss ? 1.4 : 0.8);
+        progressDisc.scaling.set(Math.max(0.02, progress), Math.max(0.02, progress), 1);
+        progressMat.alpha = isBoss ? 0.24 : 0.18;
         if (t > 0.85) {
           const fade = Math.max(0, 1 - (t - 0.85) / 0.15);
+          progressMat.alpha *= fade;
           lineMat.alpha *= fade;
           fillMat.alpha *= fade;
         }
@@ -581,6 +717,7 @@ export class SkillVfxManager {
     const fromMonsterBasic = ev.sourceKind === 'monster' && ev.delivery !== 'aoe' && ev.radius <= 2.2;
     const effectiveR = isBossBlast ? r : fromMonsterBasic ? Math.min(r, 2.4) : r;
 
+    const anyCrit = ev.hits.some(h => h.crit);
     this.spawnGroundRing(x, z, effectiveR, ev.element, isBossBlast ? 1.1 : 0.65);
     this.spawnSparks(x, 1.0, z, ev.element, Math.round((isBossBlast ? 34 : 18) * this.particleFactor), isBossBlast ? 10 : 6.5, isBossBlast ? 1.4 : 0.9);
 
@@ -590,11 +727,190 @@ export class SkillVfxManager {
       this.spawnBlastCore(x, z, effectiveR, ev.element, isBossBlast);
     }
 
+    if (anyCrit) this.spawnCritFlash(x, z, effectiveR);
+    if (isBossBlast) {
+      this.spawnBossBlastWaves(x, z, effectiveR);
+    } else if (!fromMonsterBasic) {
+      if (ev.element === 'poison') this.spawnElementCloud(x, z, effectiveR, 'poison');
+      else if (ev.element === 'fire') this.spawnElementCloud(x, z, effectiveR, 'fire');
+      else if (ev.element === 'dark') this.spawnElementCloud(x, z, effectiveR, 'dark');
+      else if (ev.element === 'ice') this.spawnElementCloud(x, z, effectiveR, 'ice');
+      else if (ev.element === 'lightning') this.spawnElementCloud(x, z, effectiveR, 'lightning');
+    }
+
     if (ev.hits.some(h => h.shielded)) {
       for (const h of ev.hits.filter(h => h.shielded).slice(0, 4)) {
         this.spawnShieldHitFlash(h.x, h.z);
       }
     }
+  }
+
+  private spawnImpactAccent(x: number, z: number, element: CombatElement, opts: { crit?: boolean; combo?: number; melee?: boolean; sparksBase?: number }) {
+    const sparkCount = Math.round((opts.sparksBase ?? 10) * this.particleFactor * (opts.crit ? 1.6 : 1)) || 3;
+    this.spawnSparks(x, 1.05, z, opts.crit ? 'physical' : element, sparkCount, opts.crit ? 6.2 : 4.2, opts.crit ? 1.05 : 0.85);
+    if (opts.crit) this.spawnCritFlash(x, z, Math.max(1.2, 1.8));
+    if ((opts.combo ?? 1) >= 3) {
+      const scope = newScope();
+      const mat = this.mat(scope, 'comboWaveMat', '#ffd166', 0.9, true);
+      const ring = MeshBuilder.CreateTorus('comboWaveRing', { diameter: 2.2, thickness: 0.16, tessellation: this.lod.ring2Tess }, this.scene);
+      ring.position.set(x, 0.55, z);
+      ring.rotation.x = Math.PI / 2;
+      this.trackMesh(scope, ring, mat);
+      this.register({
+        kind: 'combo_wave',
+        age: 0,
+        duration: 0.42,
+        scope,
+        tick: (_age, _dt, t) => {
+          ring.scaling.setAll(0.8 + t * 2.4);
+          ring.position.y = 0.55 + t * 0.4;
+          mat.alpha = Math.max(0, 0.9 * (1 - t));
+          return true;
+        },
+      });
+    }
+  }
+
+  private spawnCritFlash(x: number, z: number, radius: number) {
+    const scope = newScope();
+    const coreMat = this.mat(scope, 'critCoreMat', '#fff8d6', 1, true);
+    const goldMat = this.mat(scope, 'critGoldMat', '#ffbf2e', 0.92, true);
+    const ring = MeshBuilder.CreateTorus('critRing', { diameter: 2.1, thickness: 0.13, tessellation: this.lod.ring2Tess }, this.scene);
+    ring.position.set(x, 0.95, z);
+    ring.rotation.x = Math.PI / 3;
+    this.trackMesh(scope, ring, goldMat);
+    const barA = MeshBuilder.CreateBox('critBarA', { width: radius * 2.4, height: 0.16, depth: 0.16 }, this.scene);
+    barA.position.set(x, 1.15, z);
+    barA.rotation.y = Math.PI / 4;
+    this.trackMesh(scope, barA, coreMat);
+    const barB = MeshBuilder.CreateBox('critBarB', { width: radius * 2.4, height: 0.16, depth: 0.16 }, this.scene);
+    barB.position.set(x, 1.15, z);
+    barB.rotation.y = -Math.PI / 4;
+    this.trackMesh(scope, barB, coreMat);
+    this.register({
+      kind: 'crit_flash',
+      age: 0,
+      duration: 0.42,
+      scope,
+      tick: (_age, _dt, t) => {
+        const s = 0.4 + Math.min(1, t * 2.6) * 1.2;
+        barA.scaling.x = s;
+        barB.scaling.x = s;
+        ring.scaling.setAll(0.6 + t * 1.8);
+        ring.rotation.z = t * 2.4;
+        coreMat.alpha = Math.max(0, 1 - t);
+        goldMat.alpha = Math.max(0, 0.95 * (1 - t));
+        return true;
+      },
+    });
+  }
+
+  private spawnElementCloud(x: number, z: number, radius: number, element: 'poison' | 'fire' | 'dark' | 'ice' | 'lightning') {
+    const pal = PALETTES[element];
+    const scope = newScope();
+    const mat = this.mat(scope, 'cloudMat_' + element, pal.mid, 0.75, true);
+    const coreMat = this.mat(scope, 'cloudCore_' + element, pal.core, 0.85, true);
+    const n = Math.max(4, Math.round(10 * this.particleFactor));
+    const parts: Array<{ mesh: Mesh; base: number; angle: number; dist: number; speed: number }> = [];
+    const pooled: Mesh[] = [];
+    for (let i = 0; i < n; i++) {
+      const d = element === 'poison' ? 0.32 : element === 'ice' ? 0.24 : 0.26;
+      const { mesh, baseScale } = this.acquireSphere(scope, d, i % 2 === 0 ? mat : coreMat);
+      pooled.push(mesh);
+      const angle = (i / n) * Math.PI * 2 + i * 0.37;
+      mesh.position.set(x + Math.cos(angle) * radius * 0.45, 0.4, z + Math.sin(angle) * radius * 0.45);
+      parts.push({ mesh, base: baseScale, angle, dist: radius * (0.35 + (i % 3) * 0.2), speed: element === 'fire' ? 2.8 : element === 'poison' ? 1.8 : 2.2 });
+    }
+    this.register({
+      kind: element === 'poison' ? 'poison_cloud' : element === 'fire' ? 'fire_embers' : element + '_burst',
+      age: 0,
+      duration: element === 'poison' ? 1.45 : 1.0,
+      scope,
+      onCleanup: () => { for (const m of pooled) this.releaseSphere(m); },
+      tick: (age, _dt, t) => {
+        mat.alpha = Math.max(0, 0.8 * (1 - t));
+        coreMat.alpha = Math.max(0, 0.9 * (1 - t * 0.95));
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i];
+          const swirl = p.angle + age * (element === 'poison' ? 0.9 : 1.6);
+          const spread = p.dist * (0.6 + t * 0.9);
+          p.mesh.position.x = x + Math.cos(swirl) * spread;
+          p.mesh.position.z = z + Math.sin(swirl) * spread;
+          p.mesh.position.y = element === 'poison'
+            ? 0.35 + age * p.speed * 0.85
+            : 0.4 + age * p.speed;
+          p.mesh.scaling.setAll(Math.max(0.02, p.base * (1 - t * 0.7)));
+        }
+        return true;
+      },
+    });
+  }
+
+  private spawnBossBlastWaves(x: number, z: number, radius: number) {
+    const scope = newScope();
+    const matA = this.mat(scope, 'bossWaveA', '#ff3d68', 0.85, true);
+    const matB = this.mat(scope, 'bossWaveB', '#ffd166', 0.8, true);
+    const r1 = MeshBuilder.CreateTorus('bossWaveRing1', { diameter: 2, thickness: 0.24, tessellation: this.lod.ringTess }, this.scene);
+    r1.position.set(x, 0.2, z);
+    this.trackMesh(scope, r1, matA);
+    const r2 = MeshBuilder.CreateTorus('bossWaveRing2', { diameter: 2, thickness: 0.16, tessellation: this.lod.ring2Tess }, this.scene);
+    r2.position.set(x, 0.3, z);
+    this.trackMesh(scope, r2, matB);
+    this.register({
+      kind: 'boss_blast_wave',
+      age: 0,
+      duration: 1.15,
+      scope,
+      tick: (_age, _dt, t) => {
+        const s1 = Math.max(0.2, Math.min(1, t * 1.8) * radius * 2);
+        const s2 = Math.max(0.2, Math.min(1, Math.max(0, t - 0.18) * 1.7) * radius * 1.65);
+        r1.scaling.set(s1, Math.max(0.3, 1 - t), s1);
+        r2.scaling.set(s2, Math.max(0.3, 1 - t), s2);
+        matA.alpha = Math.max(0, 0.85 * (1 - t));
+        matB.alpha = t < 0.18 ? 0 : Math.max(0, 0.8 * (1 - t));
+        return true;
+      },
+    });
+  }
+
+  spawnCelebration(x: number, z: number) {
+    if (this.disposed) return;
+    const scope = newScope();
+    const mat = this.mat(scope, 'celebrateMat', '#ffd84a', 0.9, true);
+    const mat2 = this.mat(scope, 'celebrateMat2', '#fff6d0', 0.9, true);
+    const ring = MeshBuilder.CreateTorus('celebrateRing', { diameter: 2.2, thickness: 0.1, tessellation: this.lod.ring2Tess }, this.scene);
+    ring.position.set(x, 0.15, z);
+    this.trackMesh(scope, ring, mat);
+    const n = Math.max(6, Math.round(16 * this.particleFactor));
+    const pooled: Mesh[] = [];
+    const parts: Array<{ mesh: Mesh; base: number; vx: number; vy: number; vz: number }> = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const { mesh, baseScale } = this.acquireSphere(scope, 0.2, i % 2 === 0 ? mat : mat2);
+      mesh.position.set(x, 0.6, z);
+      pooled.push(mesh);
+      parts.push({ mesh, base: baseScale, vx: Math.cos(a) * 2.4, vy: 4.5 + (i % 3) * 1.2, vz: Math.sin(a) * 2.4 });
+    }
+    this.register({
+      kind: 'victory_burst',
+      age: 0,
+      duration: 1.35,
+      scope,
+      onCleanup: () => { for (const m of pooled) this.releaseSphere(m); },
+      tick: (_age, dt, t) => {
+        ring.scaling.setAll(1 + t * 4.5);
+        mat.alpha = Math.max(0, 0.85 * (1 - t));
+        mat2.alpha = Math.max(0, 0.9 * (1 - t));
+        for (const p of parts) {
+          p.mesh.position.x += p.vx * dt;
+          p.mesh.position.z += p.vz * dt;
+          p.mesh.position.y = Math.max(0.1, p.mesh.position.y + p.vy * dt);
+          p.vy -= 5.5 * dt;
+          p.mesh.scaling.setAll(Math.max(0.05, p.base * (1 - t * 0.6)));
+        }
+        return true;
+      },
+    });
   }
 
   private spawnGroundRing(x: number, z: number, radius: number, element: CombatElement, duration: number) {
@@ -629,21 +945,23 @@ export class SkillVfxManager {
     const pal = PALETTES[element] || PALETTES.physical;
     const scope = newScope();
     const mat = this.mat(scope, 'sparkMat', pal.core, 1, true);
-    const parts: { mesh: Mesh; vx: number; vy: number; vz: number }[] = [];
+    const parts: { mesh: Mesh; base: number; vx: number; vy: number; vz: number }[] = [];
+    const pooled: Mesh[] = [];
     const n = Math.min(count, this.lod.maxSparks);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = speed * (0.4 + Math.random() * 0.7);
-      const m = MeshBuilder.CreateSphere('spark', { diameter: 0.22 + Math.random() * 0.16, segments: this.lod.sparkSeg }, this.scene);
+      const { mesh: m, baseScale } = this.acquireSphere(scope, 0.22 + Math.random() * 0.16, mat);
       m.position.set(x, y, z);
-      this.trackMesh(scope, m, mat);
-      parts.push({ mesh: m, vx: Math.cos(a) * sp, vy: 2.5 + Math.random() * sp * 0.8, vz: Math.sin(a) * sp });
+      pooled.push(m);
+      parts.push({ mesh: m, base: baseScale, vx: Math.cos(a) * sp, vy: 2.5 + Math.random() * sp * 0.8, vz: Math.sin(a) * sp });
     }
     this.register({
       kind: 'sparks',
       age: 0,
       duration,
       scope,
+      onCleanup: () => { for (const m of pooled) this.releaseSphere(m); },
       tick: (_age, dt, t) => {
         mat.alpha = Math.max(0, 1 - t);
         for (const p of parts) {
@@ -651,7 +969,7 @@ export class SkillVfxManager {
           p.mesh.position.x += p.vx * dt;
           p.mesh.position.z += p.vz * dt;
           p.mesh.position.y = Math.max(0.08, p.mesh.position.y + p.vy * dt);
-          p.mesh.scaling.setAll(Math.max(0.15, 1 - t * 0.8));
+          p.mesh.scaling.setAll(Math.max(0.15 * p.base, p.base * (1 - t * 0.8)));
         }
         return true;
       },
@@ -888,6 +1206,48 @@ export class SkillVfxManager {
 
   private spawnHitPopups(hits: CombatHit[], fromMonster: boolean) {
     for (const h of hits) {
+      if (h.damage <= 0) continue;
+      const slot = this.acquirePopupSlot();
+      const isCrit = h.crit;
+      const label = isCrit ? `¡${h.damage}!` : h.shielded ? `${h.damage} ⛨` : `${h.damage}`;
+      const font = isCrit ? 'bold 58px Georgia, serif' : 'bold 48px sans-serif';
+      const color = h.shielded
+        ? '#7ef9ff'
+        : isCrit
+          ? '#ffd84a'
+          : h.targetKind === 'player' || fromMonster
+            ? '#ff6b6b'
+            : h.killed ? '#ffb36b' : '#ffffff';
+      const startY = h.targetKind === 'player' ? 2.25 : 1.95;
+      const jx = (Math.random() - 0.5) * 0.9;
+      const jz = (Math.random() - 0.5) * 0.45;
+
+      if (slot) {
+        this.drawPopupTexture(slot, label + '|' + color, label, color, font, isCrit ? 9 : 7);
+        slot.plane.scaling.setAll(1);
+        slot.plane.position.set(h.x + jx, startY, h.z + jz);
+        slot.mat.alpha = 1;
+        slot.plane.setEnabled(true);
+        this.stats.damagePopups++;
+        const popPlane = slot.plane;
+        const popMat = slot.mat;
+        this.register({
+          kind: 'popup',
+          age: 0,
+          duration: isCrit ? 1.45 : 1.15,
+          scope: newScope(),
+          onCleanup: () => this.releasePopupSlot(slot),
+          tick: (age, _dt, t) => {
+            const popScale = (isCrit ? 1.38 : 1) * (1 + 0.32 * Math.exp(-11 * age));
+            popPlane.scaling.setAll(popScale);
+            popPlane.position.y = startY + (1 - Math.exp(-3.2 * age)) * (isCrit ? 1.85 : 1.45);
+            popMat.alpha = t > 0.6 ? Math.max(0, 1 - (t - 0.6) / 0.4) : 1;
+            return true;
+          },
+        });
+        continue;
+      }
+
       const scope = newScope();
       const tex = new DynamicTexture('dmgTex', { width: 320, height: 112 }, this.scene, true);
       tex.hasAlpha = true;
@@ -895,26 +1255,17 @@ export class SkillVfxManager {
       const ctx = tex.getContext() as CanvasRenderingContext2D;
       ctx.clearRect(0, 0, 320, 112);
       ctx.textAlign = 'center';
-      const isCrit = h.crit;
-      const label = isCrit ? `¡${h.damage}!` : h.shielded ? `${h.damage} ⛨` : `${h.damage}`;
-      ctx.font = isCrit ? 'bold 58px Georgia, serif' : h.shielded ? 'bold 48px sans-serif' : 'bold 48px sans-serif';
+      ctx.font = font;
       ctx.lineWidth = isCrit ? 9 : 7;
       ctx.strokeStyle = 'rgba(0,0,0,0.92)';
       ctx.strokeText(label, 160, 76);
-      ctx.fillStyle = h.shielded
-        ? '#7ef9ff'
-        : isCrit
-          ? '#ffd84a'
-          : fromMonster
-            ? '#ff6b6b'
-            : h.killed ? '#ffb36b' : '#ffffff';
+      ctx.fillStyle = color;
       ctx.fillText(label, 160, 76);
       tex.update();
 
       const plane = MeshBuilder.CreatePlane('dmgPlane', { width: isCrit ? 3.2 : 2.3, height: isCrit ? 1.12 : 0.8 }, this.scene);
       plane.billboardMode = Mesh.BILLBOARDMODE_ALL;
-      const startY = h.targetKind === 'player' ? 2.2 : 1.9;
-      plane.position.set(h.x + (Math.random() - 0.5) * 0.8, startY, h.z + (Math.random() - 0.5) * 0.4);
+      plane.position.set(h.x + jx, startY, h.z + jz);
       const m = new StandardMaterial('dmgMat', this.scene);
       m.diffuseTexture = tex;
       m.opacityTexture = tex;
@@ -957,7 +1308,7 @@ export class SkillVfxManager {
       const fx = this.effects[i];
       if (fx.expiredOnce) {
         this.effects.splice(i, 1);
-        this.cleanupScope(fx.scope);
+        this.disposeEffect(fx);
         continue;
       }
       fx.age += step;
@@ -969,7 +1320,7 @@ export class SkillVfxManager {
       }
       if (!keep) {
         this.effects.splice(i, 1);
-        this.cleanupScope(fx.scope);
+        this.disposeEffect(fx);
       } else if (fx.age >= fx.duration) {
         fx.expiredOnce = true;
       }
@@ -999,6 +1350,12 @@ export class SkillVfxManager {
       activeShieldBubbles: this.shields.size,
       scheduledCalls: this.scheduled.length,
       lightsInScene: this.scene.lights.length,
+      pool: {
+        spheresReady: this.spherePool.length,
+        popupSlots: this.popupPool.length,
+        busyPopupSlots: this.popupPool.filter(p => p.busy).length,
+        ...this.poolStats,
+      },
       stats: { ...this.stats },
     };
   }
@@ -1006,13 +1363,30 @@ export class SkillVfxManager {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    for (const fx of this.effects) this.cleanupScope(fx.scope);
+    for (const fx of this.effects) {
+      try { fx.onCleanup?.(); } catch {}
+      this.cleanupScope(fx.scope);
+    }
     this.effects = [];
     this.scheduled = [];
+    for (const m of this.spherePool) {
+      try { m.dispose(false, false); } catch {}
+    }
+    this.spherePool = [];
+    for (const s of this.popupPool) {
+      try { s.plane.dispose(false, false); } catch {}
+      try { s.mat.dispose(false, false); } catch {}
+      try { s.tex.dispose(); } catch {}
+    }
+    this.popupPool = [];
     for (const b of this.shields.values()) {
       this.cleanupScope(b.scope);
       b.root.dispose(true, false);
     }
     this.shields.clear();
+    for (const l of this.lightPool) {
+      try { l.dispose(); } catch {}
+    }
+    this.lightPoolOwners.clear();
   }
 }

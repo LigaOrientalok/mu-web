@@ -70,7 +70,10 @@ export default function App() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [quality, setQuality] = useState<'low' | 'medium' | 'high'>('high');
   const [targetId, setTargetId] = useState<string | null>(null);
-  const [targetInfo, setTargetInfo] = useState<{ id: string; name: string; level: number; hp: number; maxHp: number; isBoss: boolean; training: boolean } | null>(null);
+  const [targetInfo, setTargetInfo] = useState<{ id: string; name: string; level: number; hp: number; maxHp: number; isBoss: boolean; training: boolean; element?: string } | null>(null);
+  const [shakeMode, setShakeMode] = useState<'media' | 'suave' | 'off'>('media');
+  const [poisonUntil, setPoisonUntil] = useState(0);
+  const [bossWindup, setBossWindup] = useState<{ bossId: string; name: string; startAt: number; endAt: number; x: number; z: number; radius: number } | null>(null);
   const cooldownsRef = useRef<Record<string, number>>({});
   const targetIdRef = useRef<string | null>(null);
   const selectedTargetIdRef = useRef<string | null>(null);
@@ -81,6 +84,9 @@ export default function App() {
   const clientRef = useRef(new Client(GAME_URL));
   const characterRef = useRef<CharacterDTO | null>(null);
   const myIdRef = useRef('');
+  const lastLevelRef = useRef(1);
+  const prevCoolingRef = useRef<Record<string, boolean>>({});
+  const readyAtRef = useRef<Record<string, number>>({});
 
   const pushLog = useCallback((line: string) => {
     setLog(prev => [...prev.slice(-60), line]);
@@ -107,10 +113,10 @@ export default function App() {
     setTargetInfo(prev => {
       const next = {
         id: m.id, name: m.name, level: m.level, hp: m.hp, maxHp: m.maxHp,
-        isBoss: !!m.isBoss, training: !!m.training,
+        isBoss: !!m.isBoss, training: !!m.training, element: m.element || undefined,
       };
       if (prev && prev.id === next.id && prev.name === next.name && prev.level === next.level &&
-        prev.hp === next.hp && prev.maxHp === next.maxHp && prev.isBoss === next.isBoss && prev.training === next.training) {
+        prev.hp === next.hp && prev.maxHp === next.maxHp && prev.isBoss === next.isBoss && prev.training === next.training && prev.element === next.element) {
         return prev;
       }
       return next;
@@ -184,6 +190,10 @@ export default function App() {
     selectedTargetIdRef.current = null;
     setTargetId(null);
     setTargetInfo(null);
+    setBossWindup(null);
+    setPoisonUntil(0);
+    prevCoolingRef.current = {};
+    readyAtRef.current = {};
     return leaveDone;
   }
 
@@ -231,11 +241,13 @@ export default function App() {
           id: me.id, name: me.name, classId: me.classId, level: me.level, exp: me.exp,
           hp: Math.ceil(me.hp), maxHp: me.maxHp, mp: Math.ceil(me.mp), maxMp: me.maxMp,
           gold: me.gold, statPoints: me.statPoints, str: me.str, agi: me.agi, vit: me.vit, ene: me.ene,
+          shieldRatio: me.shieldRatio || 0,
           dead: me.dead,
         });
       };
       room.onMessage(EV.WELCOME, (data: WelcomePayload) => {
         myIdRef.current = data.character.id;
+        lastLevelRef.current = data.character.level;
         setWelcome(data);
         setInventory(data.items);
         setMapInfo(data.map);
@@ -247,6 +259,10 @@ export default function App() {
       room.onMessage(EV.GAIN, (data: any) => {
         pushLog(`+${data.exp} EXP, +${data.gold} oro`);
         setHud(h => ({ ...h, level: data.level }));
+        if (data.exp > 0 && data.level && data.level > lastLevelRef.current) {
+          sceneRef.current?.playVictory();
+        }
+        if (data.level) lastLevelRef.current = data.level;
       });
       room.onMessage(EV.NPC_DIALOG, (data: { name: string; dialogue: string[] }) => {
         setDialog({ name: data.name, lines: data.dialogue });
@@ -255,6 +271,26 @@ export default function App() {
       room.onMessage(EV.CHAT, (data: any) => pushLog(`[${data.name}] ${data.text}`));
       room.onMessage(EV.COMBAT_EVENT, (ev: CombatEvent) => {
         sceneRef.current?.handleCombatEvent(ev);
+        if (ev.element === 'poison' && (ev.hits || []).some(h => h.targetKind === 'player' && h.targetId === myIdRef.current)) {
+          setPoisonUntil(Date.now() + 4500);
+        }
+        if (ev.type === 'boss_telegraph') {
+          const t0 = Date.now();
+          setBossWindup({
+            bossId: ev.sourceId,
+            name: ev.name || 'Ataque de jefe',
+            startAt: t0,
+            endAt: t0 + Math.max(300, ev.impactDelayMs || 1500),
+            x: ev.toX, z: ev.toZ, radius: ev.radius || 5,
+          });
+        }
+        if (ev.type === 'impact' && ev.sourceId === myIdRef.current) {
+          const crits = (ev.hits || []).filter(h => h.crit);
+          if (crits.length > 0) {
+            const total = crits.reduce((a, h) => a + h.damage, 0);
+            pushLog(`¡Crítico! ${ev.name || 'Habilidad'} · ${total} daño crítico`);
+          }
+        }
         if (ev.type === 'cast' && ev.skillId && (ev.sourceId === myIdRef.current || ev.sourceId === characterRef.current?.id)) {
           const cd = ev.cooldownMs || 0;
           if (cd > 0) {
@@ -411,6 +447,22 @@ export default function App() {
   }
 
   const myClass = getClass(welcome.character.class);
+  const shieldActive = (hud.shieldRatio || 0) > 0.01 && !hud.dead;
+  const poisonActive = poisonUntil > nowMs && !hud.dead;
+  const activeBossWindup = bossWindup && nowMs < bossWindup.endAt + 250 ? bossWindup : null;
+  const windupPct = activeBossWindup
+    ? Math.max(0, Math.min(100, 100 * (nowMs - activeBossWindup.startAt) / Math.max(1, activeBossWindup.endAt - activeBossWindup.startAt)))
+    : 0;
+  const cycleShakeMode = () => {
+    const next = shakeMode === 'media' ? 'suave' : shakeMode === 'suave' ? 'off' : 'media';
+    setShakeMode(next);
+    const sc = sceneRef.current;
+    if (sc) {
+      sc.setCameraShakeEnabled(next !== 'off');
+      sc.setCameraShakeScale(next === 'suave' ? 0.45 : next === 'media' ? 1 : 0);
+    }
+  };
+  const elementLabels: Record<string, string> = { physical: 'Físico', fire: 'Fuego', lightning: 'Rayo', poison: 'Veneno', dark: 'Sombra', ice: 'Hielo', shield: 'Escudo' };
   return <div className="game-screen">
     <canvas ref={canvasRef} className="viewport" />
     {renderError && <div className="panel render-error"><b>Error de visualización</b><p>{renderError}</p></div>}
@@ -424,6 +476,11 @@ export default function App() {
         {hud.statPoints > 0 && <div className="row">
           {(['str', 'agi', 'vit', 'ene'] as const).map(s => <button key={s} onClick={() => roomRef.current?.send(MSG.ALLOCATE_STAT, { stat: s })}>+{s.toUpperCase()}</button>)}
         </div>}
+        {(shieldActive || poisonActive || hud.dead) && <div className="status-chips" data-testid="status-chips">
+          {shieldActive && <span className="chip buff-shield" title="Escudo activo: reduce daño recibido mientras dure el estado del servidor">Escudo</span>}
+          {poisonActive && <span className="chip debuff-poison" title="Golpe de veneno recibido (sin daño continuo adicional)">Veneno reciente</span>}
+          {hud.dead && <span className="chip debuff-dead">Caído</span>}
+        </div>}
       </div>
       <div className="panel map-panel">
         <div className="conn"><span className={connected ? 'dot on' : 'dot'} /> {connected ? 'En línea' : 'Reconectando'}</div>
@@ -434,6 +491,9 @@ export default function App() {
         <div className="view-controls">
           <button data-testid="zoom-out" title="Alejar cámara" onClick={() => sceneRef.current?.zoomOut()}>−</button>
           <button data-testid="zoom-in" title="Acercar cámara" onClick={() => sceneRef.current?.zoomIn()}>+</button>
+          <button type="button" data-testid="camera-shake-toggle" title="Intensidad de vibración de cámara" onClick={cycleShakeMode}>
+            {shakeMode === 'media' ? 'Sacudida: Media' : shakeMode === 'suave' ? 'Sacudida: Suave' : 'Sacudida: Off'}
+          </button>
           <select
             data-testid="quality-select"
             aria-label="Calidad gráfica"
@@ -462,7 +522,16 @@ export default function App() {
         <div style={{ width: `${100 * Math.max(0, targetInfo.hp) / Math.max(1, targetInfo.maxHp)}%` }} />
         <span>{Math.ceil(targetInfo.hp)} / {targetInfo.maxHp}</span>
       </div>
+      <div className="target-sub">
+        {targetInfo.element && targetInfo.element !== 'physical' && <span className="target-elem">Elem. {elementLabels[targetInfo.element] || targetInfo.element}</span>}
+        {targetInfo.isBoss && <span className="boss-phase-tag" data-testid="boss-phase-tag">{targetInfo.hp / Math.max(1, targetInfo.maxHp) <= 0.5 ? 'Fase II · Furia' : 'Fase I'}</span>}
+      </div>
+      {targetInfo.isBoss && activeBossWindup && activeBossWindup.bossId === targetInfo.id && <div className="bar boss-windup-bar" data-testid="boss-windup-bar">
+        <div style={{ width: `${windupPct}%` }} />
+        <span>{activeBossWindup.name} · {Math.max(0, (activeBossWindup.endAt - nowMs) / 1000).toFixed(1)}s</span>
+      </div>}
     </div>}
+    {activeBossWindup && <div className="boss-danger-banner" role="status">{activeBossWindup.name} — ¡Sal del círculo rojo!</div>}
     {dialog && <div className="panel dialog">
       <div className="dialog-head"><b>{dialog.name}</b><button onClick={() => setDialog(null)}>×</button></div>
       {dialog.lines.map((line, i) => <p key={i}>{line}</p>)}
@@ -482,7 +551,13 @@ export default function App() {
           const cdLeft = Math.max(0, cdEnd - nowMs);
           const cdPct = cdLeft > 0 ? Math.min(100, (100 * cdLeft) / Math.max(1, s.cooldownMs)) : 0;
           const noMp = (hud.mp ?? welcome.character.mp ?? 0) < s.mpCost;
-          const cls = ['skill-btn', cdLeft > 0 ? 'cooling' : '', noMp ? 'no-mp' : '', s.element === 'shield' ? 'shield-skill' : ''].filter(Boolean).join(' ');
+          if (cdLeft > 0) prevCoolingRef.current[s.id] = true;
+          else if (prevCoolingRef.current[s.id]) {
+            prevCoolingRef.current[s.id] = false;
+            readyAtRef.current[s.id] = nowMs;
+          }
+          const readyFlash = cdLeft <= 0 && !!readyAtRef.current[s.id] && nowMs - readyAtRef.current[s.id] < 650;
+          const cls = ['skill-btn', cdLeft > 0 ? 'cooling' : '', noMp ? 'no-mp' : '', readyFlash ? 'ready-flash' : '', s.element === 'shield' ? 'shield-skill' : ''].filter(Boolean).join(' ');
           return <button
             key={s.id}
             type="button"
@@ -494,7 +569,7 @@ export default function App() {
             onClick={() => castSkillRef.current(i)}
           >
             <span className="skill-key">{i + 1}</span>
-            <span className="skill-icon" style={{ color: s.element === 'fire' ? '#ff8a3d' : s.element === 'lightning' ? '#6ee7ff' : s.element === 'shield' ? '#6ef2d2' : '#ffd884' }}>
+            <span className="skill-icon" style={{ color: s.element === 'fire' ? '#ff8a3d' : s.element === 'lightning' ? '#6ee7ff' : s.element === 'shield' ? '#6ef2d2' : s.element === 'poison' ? '#9be84f' : s.element === 'dark' ? '#c77dff' : s.element === 'ice' ? '#9be7ff' : '#ffd884' }}>
               <SkillIcon element={s.element} />
             </span>
             <span className="skill-name">{s.name}</span>
@@ -508,7 +583,7 @@ export default function App() {
         <button type="button" className="leave-btn" onClick={() => { leaveRoom(); setSelected(null); }}>Salir</button>
       </div>
       <div className="panel chat">
-        <div className="log">{log.map((line, i) => <div key={i}>{line}</div>)}</div>
+        <div className="log">{log.map((line, i) => <div key={i} className={line.startsWith('¡Crítico!') ? 'log-crit' : undefined}>{line}</div>)}</div>
         <form onSubmit={e => { e.preventDefault(); if (chat.trim()) { roomRef.current?.send(MSG.CHAT, { text: chat.trim() }); setChat(''); } }}>
           <input value={chat} onChange={e => setChat(e.target.value)} placeholder="Chat..." maxLength={200} />
           <button type="submit">Enviar</button>
@@ -528,6 +603,16 @@ function SkillIcon({ element }: { element: SkillElement }) {
   if (element === 'lightning') {
     return <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">
       <path d="M14 1.5L3.5 14H11l-1.5 8.5L20.5 10H13l1-8.5z" />
+    </svg>;
+  }
+  if (element === 'poison') {
+    return <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">
+      <path d="M12 2C9 7 5.5 10.5 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10.5 15 7 12 2zm-2.3 13a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm4.6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM10 21h4v1.5h-4z" />
+    </svg>;
+  }
+  if (element === 'dark') {
+    return <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true">
+      <path d="M12 2a10 10 0 1 0 10 10A7.5 7.5 0 0 1 12 2zm1.5 4.5a3 3 0 1 1-3 3 3 3 0 0 1 3-3z" />
     </svg>;
   }
   if (element === 'shield') {

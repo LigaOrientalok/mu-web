@@ -2,7 +2,7 @@ import {
   Color3, CubeTexture, DynamicTexture, Engine, GlowLayer, Mesh, MeshBuilder,
   PointerEventTypes, Scene, StandardMaterial, TransformNode, Vector3,
 } from '@babylonjs/core';
-import type { MapDef, Point2D, CombatEvent } from '@aetheria/shared';
+import type { MapDef, Point2D, CombatEvent, CombatHit } from '@aetheria/shared';
 import { findPath } from '@aetheria/shared';
 import { getMonster } from '@aetheria/game-data';
 import { CameraRig } from './world/CameraRig.js';
@@ -56,6 +56,8 @@ interface VisualEntry {
   barLast?: string;
   body?: Mesh;
   isDead?: boolean;
+  loco?: string;
+  stillTime?: number;
 }
 
 interface RecentCombatEvent {
@@ -115,6 +117,18 @@ export class GameScene {
   private lastSnap: SceneSnapshot | null = null;
   private recentEvents: RecentCombatEvent[] = [];
   private eventSeq = 0;
+  private seenCombatIds = new Set<string>();
+  private seenCombatQueue: string[] = [];
+  private lastHitEventAt = new Map<string, number>();
+  private dedupSkips = 0;
+  private staleSkips = 0;
+  private localTimers: Array<{ remaining: number; run: () => void }> = [];
+  private cameraShakeEnabled = true;
+  private cameraShakeScale = 1;
+  private shakeRemaining = 0;
+  private shakeDuration = 0;
+  private shakeStrength = 0;
+  private shakeOffset = new Vector3(0, 0, 0);
 
   constructor(canvas: HTMLCanvasElement, map: MapDef, callbacks: {
     onMove: (x: number, z: number, run: boolean) => void;
@@ -365,8 +379,119 @@ export class GameScene {
     this.myId = id;
   }
 
+  private scheduleLocal(delaySec: number, run: () => void) {
+    if (this.disposed) return;
+    if (delaySec <= 0) { run(); return; }
+    this.localTimers.push({ remaining: delaySec, run });
+  }
+
+  private recordEventId(id: string): boolean {
+    if (!id) return true;
+    if (this.seenCombatIds.has(id)) {
+      this.dedupSkips++;
+      return false;
+    }
+    this.seenCombatIds.add(id);
+    this.seenCombatQueue.push(id);
+    if (this.seenCombatQueue.length > 3000) {
+      const old = this.seenCombatQueue.splice(0, 1000);
+      for (const k of old) this.seenCombatIds.delete(k);
+    }
+    return true;
+  }
+
+  private triggerCameraShake(strength: number, duration: number) {
+    if (!this.cameraShakeEnabled || this.cameraShakeScale <= 0 || this.disposed) return;
+    const s = Math.min(0.32, strength * this.cameraShakeScale);
+    const d = Math.min(0.6, Math.max(0.08, duration));
+    if (this.shakeRemaining <= 0.02 || s >= this.shakeStrength * 0.65) {
+      this.shakeStrength = Math.max(this.shakeStrength * 0.5, s);
+      this.shakeDuration = d;
+    }
+    this.shakeRemaining = Math.min(0.6, Math.max(this.shakeRemaining, d));
+  }
+
+  setCameraShakeEnabled(enabled: boolean) {
+    this.cameraShakeEnabled = enabled;
+    if (!enabled) {
+      this.shakeRemaining = 0;
+      this.shakeStrength = 0;
+      this.rig.camera.target.subtractToRef(this.shakeOffset, this.rig.camera.target);
+      this.shakeOffset.set(0, 0, 0);
+    }
+  }
+
+  getCameraShakeEnabled(): boolean {
+    return this.cameraShakeEnabled;
+  }
+
+  setCameraShakeScale(scale: number) {
+    this.cameraShakeScale = Math.max(0, Math.min(2, scale));
+  }
+
+  playVictory(playerId?: string) {
+    if (this.disposed) return;
+    const key = 'p:' + (playerId || this.myId);
+    this.scheduleLocal(0.4, () => {
+      const entry = this.visuals.get(key);
+      if (!entry || !entry.char || entry.isDead) return;
+      entry.char.playOneShot('victory', { durationMs: 1200, force: true });
+      this.vfx.spawnCelebration(entry.root.position.x, entry.root.position.z);
+    });
+  }
+
+  private applyHitReaction(entry: VisualEntry, h: CombatHit, eventAt: number, sourcePlayerId?: string) {
+    const tv = entry.char;
+    if (!tv) return;
+    const key = h.targetKind + ':' + h.targetId;
+    if (h.killed) {
+      this.lastHitEventAt.set(key, eventAt);
+      tv.setAnimation('death');
+      entry.isDead = true;
+      if (entry.target) {
+        entry.root.position.x = entry.target.x;
+        entry.root.position.z = entry.target.z;
+      }
+      const mInfo = h.targetKind === 'monster' ? this.lastSnap?.monsters.find(m => m.id === h.targetId) : undefined;
+      const isBossKill = h.targetKind === 'monster' && (mInfo?.isBoss || mInfo?.defId === 'rey_umbral');
+      if (isBossKill && sourcePlayerId) {
+        const tryCelebrate = (attempt: number) => {
+          const kv = this.visuals.get('p:' + sourcePlayerId);
+          const killer = kv?.char;
+          if (!kv || !killer || kv.isDead) return;
+          if (killer.isOneShotPlaying() && attempt < 3) {
+            this.scheduleLocal(0.45, () => tryCelebrate(attempt + 1));
+            return;
+          }
+          killer.playOneShot('victory', { durationMs: 1350, force: true });
+          this.vfx.spawnCelebration(kv.root.position.x, kv.root.position.z);
+        };
+        this.scheduleLocal(0.85, () => tryCelebrate(0));
+      }
+      return;
+    }
+    const prevAt = this.lastHitEventAt.get(key) || 0;
+    if (eventAt > 0 && eventAt < prevAt - 450) {
+      this.staleSkips++;
+      return;
+    }
+    this.lastHitEventAt.set(key, Math.max(prevAt, eventAt));
+    tv.playOneShot(h.crit ? 'knockback' : 'hit');
+    if (!h.shielded && (h.knockbackX !== undefined || h.knockbackZ !== undefined)) {
+      tv.applyKnockback(h.knockbackX || 0, h.knockbackZ || 0);
+    }
+    const camT = this.rig.camera.target;
+    const falloff = Math.max(0, 1 - Math.hypot(h.x - camT.x, h.z - camT.z) / 22);
+    if (h.targetId === this.myId && h.targetKind === 'player') {
+      this.triggerCameraShake(h.shielded ? 0.04 : 0.13, 0.26);
+    } else if (h.crit && falloff > 0) {
+      this.triggerCameraShake(0.09 * falloff, 0.2);
+    }
+  }
+
   handleCombatEvent(ev: CombatEvent) {
     if (this.disposed) return;
+    if (!this.recordEventId(ev.id)) return;
     this.recentEvents.push({
       seq: ++this.eventSeq,
       id: ev.id, type: ev.type, name: ev.name, skillId: ev.skillId || null, training: !!ev.training,
@@ -397,21 +522,41 @@ export class GameScene {
       if (ev.type === 'cast') {
         srcChar.playOneShot(ev.anim as CharacterAnim, { durationMs: Math.max(380, ev.impactDelayMs) });
       } else if (ev.type === 'basic_attack') {
-        srcChar.playOneShot(ev.anim as CharacterAnim, { durationMs: Math.max(380, ev.impactDelayMs + 160) });
+        const anyCrit = ev.hits.some(h => h.crit);
+        const useCritAnim = anyCrit && ev.delivery === 'melee' && ev.anim !== 'cast';
+        srcChar.playOneShot(useCritAnim ? 'crit' : (ev.anim || 'attack') as CharacterAnim, { durationMs: Math.max(380, ev.impactDelayMs + 160) });
       } else if (ev.type === 'monster_attack') {
-        srcChar.playOneShot(ev.anim as CharacterAnim, { durationMs: Math.max(380, ev.impactDelayMs) });
+        srcChar.playOneShot((ev.anim || 'attack') as CharacterAnim, { durationMs: Math.max(380, ev.impactDelayMs + 150) });
       } else if (ev.type === 'boss_telegraph') {
-        srcChar.playOneShot((ev.anim || 'skill') as CharacterAnim, { durationMs: ev.impactDelayMs, force: true });
+        srcChar.playOneShot((ev.anim || 'skill') as CharacterAnim, { durationMs: Math.max(420, ev.impactDelayMs * 0.94), force: true });
       }
     }
 
+    if (ev.type === 'basic_attack' && ev.hits.length > 0 && (isKeyEvent || nearView(ev.toX, ev.toZ))) {
+      const delaySec = Math.max(0, ev.impactDelayMs / 1000);
+      const snapshotHits = ev.hits.slice();
+      this.scheduleLocal(delaySec, () => {
+        for (const h of snapshotHits) {
+          const entry = this.visuals.get((h.targetKind === 'monster' ? 'm:' : 'p:') + h.targetId);
+          if (entry) this.applyHitReaction(entry, h, ev.at, ev.sourceKind === 'player' ? ev.sourceId : undefined);
+        }
+      });
+    }
+
     if (ev.type === 'impact' && (isKeyEvent || nearView(ev.toX, ev.toZ))) {
-      for (const h of ev.hits) {
-        const tv = this.visuals.get((h.targetKind === 'monster' ? 'm:' : 'p:') + h.targetId)?.char;
-        if (!tv) continue;
-        if (h.killed) tv.playOneShot('death', { force: true });
-        else tv.playOneShot('hit');
+      if (ev.name === 'Cataclismo del Umbral' && srcChar && animInRange) {
+        srcChar.playOneShot('attack2', { durationMs: 540, force: true });
       }
+      for (const h of ev.hits) {
+        const entry = this.visuals.get((h.targetKind === 'monster' ? 'm:' : 'p:') + h.targetId);
+        if (entry) this.applyHitReaction(entry, h, ev.at, ev.sourceKind === 'player' ? ev.sourceId : undefined);
+      }
+    }
+
+    if (ev.name === 'Cataclismo del Umbral' && ev.type === 'impact') {
+      const camT0 = this.rig.camera.target;
+      const falloff = Math.max(0, 1 - Math.hypot(ev.toX - camT0.x, ev.toZ - camT0.z) / 30);
+      if (falloff > 0) this.triggerCameraShake(0.26 * falloff, 0.5);
     }
 
     if (isKeyEvent || nearView(ev.toX ?? ev.fromX, ev.toZ ?? ev.fromZ)) {
@@ -439,6 +584,7 @@ export class GameScene {
         v.isDead = false;
         const loco = p.anim === 'walk' || p.anim === 'run' || p.anim === 'sprint' || p.anim === 'idle'
           ? p.anim : (p.moving ? 'walk' : 'idle');
+        v.loco = loco;
         v.char?.setAnimation(loco);
       }
     }
@@ -465,6 +611,7 @@ export class GameScene {
       } else {
         v.isDead = false;
         const loco = m.anim === 'walk' || m.anim === 'run' || m.anim === 'idle' ? m.anim : 'idle';
+        v.loco = loco;
         v.char?.setAnimation(loco);
       }
       if (m.dead && this.selectedTargetId === m.id) this.setSelectedTarget(null);
@@ -574,8 +721,23 @@ export class GameScene {
       }
     }
 
+    if (this.localTimers.length > 0) {
+      const due: Array<{ remaining: number; run: () => void }> = [];
+      const pending: Array<{ remaining: number; run: () => void }> = [];
+      for (const t of this.localTimers) {
+        t.remaining -= realDt;
+        if (t.remaining <= 0) due.push(t);
+        else pending.push(t);
+      }
+      this.localTimers = pending;
+      for (const t of due) {
+        try { t.run(); } catch {}
+      }
+    }
+
     const k = Math.min(1, realDt * 12);
     for (const [key, v] of this.visuals) {
+      const px = v.root.position.x, pz = v.root.position.z;
       if (v.isDead) {
         v.root.position.x = v.target.x;
         v.root.position.z = v.target.z;
@@ -587,6 +749,20 @@ export class GameScene {
       while (delta < -Math.PI) delta += Math.PI * 2;
       v.root.rotation.y += delta * k;
       v.char?.update(Math.min(1, realDt));
+      if (v.char && !v.isDead && v.loco !== undefined) {
+        const moved = Math.hypot(v.root.position.x - px, v.root.position.z - pz);
+        const speed = moved / Math.max(0.008, Math.min(0.25, realDt));
+        if (v.loco !== 'idle' && speed < 0.18) v.stillTime = (v.stillTime || 0) + realDt;
+        else v.stillTime = 0;
+        const targetLoop = v.loco !== 'idle' && (v.stillTime || 0) > 0.2 ? 'idle' : v.loco;
+        if (!v.char.isOneShotPlaying()) {
+          if (v.char.getBaseAnim() !== targetLoop) v.char.setAnimation(targetLoop);
+          if (targetLoop === 'walk' || targetLoop === 'run' || targetLoop === 'sprint') {
+            const nominal = targetLoop === 'run' ? 4.4 : targetLoop === 'sprint' ? 5.6 : 2.4;
+            v.char.setLoopPlaybackRate(speed > 0.2 ? speed / nominal : 0.7);
+          }
+        }
+      }
       if (!v.char && key.startsWith('d:')) {
         v.root.rotation.y += step * 1.5;
       }
@@ -606,7 +782,21 @@ export class GameScene {
     this.vfx.update(realDt);
     this.world.update(Math.min(0.25, realDt), this.elapsed);
     this.destMarker.update(Math.min(0.5, realDt));
+    this.rig.camera.target.subtractToRef(this.shakeOffset, this.rig.camera.target);
+    this.shakeOffset.set(0, 0, 0);
     if (me) this.rig.follow(me.root.position, realDt);
+    if (this.shakeRemaining > 0 && this.cameraShakeEnabled && this.cameraShakeScale > 0) {
+      this.shakeRemaining = Math.max(0, this.shakeRemaining - Math.min(0.2, realDt));
+      const k = this.shakeDuration > 0 ? this.shakeRemaining / this.shakeDuration : 0;
+      const ph = performance.now() * 0.055;
+      const ox = Math.sin(ph * 1.31) * this.shakeStrength * k;
+      const oz = Math.cos(ph * 1.73) * this.shakeStrength * k;
+      const oy = Math.sin(ph * 2.17) * this.shakeStrength * 0.4 * k;
+      this.shakeOffset.set(ox, oy, oz);
+      this.rig.camera.target.x += ox;
+      this.rig.camera.target.z += oz;
+      this.rig.camera.target.y += oy;
+    }
   }
 
   private restoreVisualLod() {
@@ -694,6 +884,8 @@ export class GameScene {
       envReady: this.envTexture.isReady(),
       hasEnv: this.scene.environmentTexture === this.envTexture,
       glowIntensity: this.glow.intensity,
+      cameraShakeEnabled: this.cameraShakeEnabled,
+      combatSync: { dedupSkips: this.dedupSkips, staleSkips: this.staleSkips, trackedIds: this.seenCombatIds.size },
       orthoSize: this.rig.getOrthoSize(),
       fps: this.fps,
       frames: this.frames,
@@ -719,6 +911,13 @@ export class GameScene {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.localTimers = [];
+    this.seenCombatIds.clear();
+    this.seenCombatQueue = [];
+    this.lastHitEventAt.clear();
+    this.shakeRemaining = 0;
+    this.rig.camera.target.subtractToRef(this.shakeOffset, this.rig.camera.target);
+    this.shakeOffset.set(0, 0, 0);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('resize', this.resize);
